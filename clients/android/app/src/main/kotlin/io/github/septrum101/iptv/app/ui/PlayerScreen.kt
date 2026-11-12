@@ -847,8 +847,8 @@ private fun ChannelPanel(
                 shown.sortedBy { it.num.toIntOrNull() ?: Int.MAX_VALUE }
             }
 
-            // 面板打开时滚动到当前播放的频道（当前分类不含则不动）
-            LaunchedEffect(panelOpen, current?.uuid, catSelected) {
+            // 仅面板打开瞬间定位到当前播放的频道；换台/切分类不跳动
+            LaunchedEffect(panelOpen) {
                 if (panelOpen) {
                     val idx = sorted.indexOfFirst { it.uuid == current?.uuid }
                     if (idx > 0) channelListState.scrollToItem(idx)
