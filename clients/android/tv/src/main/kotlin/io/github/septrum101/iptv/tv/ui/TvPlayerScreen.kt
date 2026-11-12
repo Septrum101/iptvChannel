@@ -2,6 +2,8 @@ package io.github.septrum101.iptv.tv.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -14,6 +16,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -125,6 +129,7 @@ fun TvPlayerScreen(vm: TvViewModel, onExit: () -> Unit) {
                 )
 
                 if (showEpg) {
+                    var epgDate by remember(channel?.uuid) { mutableStateOf<String?>(null) } // null = 今天，换台重置
                     Column(
                         modifier = Modifier
                             .width(320.dp)
@@ -133,6 +138,39 @@ fun TvPlayerScreen(vm: TvViewModel, onExit: () -> Unit) {
                             .padding(12.dp),
                     ) {
                         Text("节目单 · ${channel?.name ?: ""}", style = MaterialTheme.typography.titleMedium, color = Color.White)
+                        Spacer(Modifier.height(8.dp))
+                        // 日期切换：今天起往前 7 天（服务端回看窗口）+ 明天
+                        val dates = remember {
+                            val cal = java.util.Calendar.getInstance()
+                            val fmtFull = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
+                            val fmtShort = SimpleDateFormat("M/d", Locale.getDefault())
+                            (0 downTo -7).map { offset ->
+                                val c = cal.clone() as java.util.Calendar
+                                c.add(java.util.Calendar.DAY_OF_MONTH, offset)
+                                val label = when (offset) {
+                                    0 -> "今天"
+                                    -1 -> "昨天"
+                                    -2 -> "前天"
+                                    else -> fmtShort.format(c.time)
+                                }
+                                label to fmtFull.format(c.time)
+                            } + ("明天" to fmtFull.format((cal.clone() as java.util.Calendar).apply { add(java.util.Calendar.DAY_OF_MONTH, 1) }.time))
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            dates.forEach { (label, date) ->
+                                FilterChip(
+                                    selected = (epgDate ?: dates.firstOrNull { it.first == "今天" }?.second) == date,
+                                    onClick = {
+                                        epgDate = date
+                                        channel?.let { vm.loadEpg(it.uuid, date) }
+                                    },
+                                    label = { Text(label) },
+                                )
+                            }
+                        }
                         Spacer(Modifier.height(8.dp))
                         val programs = epg?.programs ?: emptyList()
                         LazyColumn {

@@ -66,6 +66,19 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { onResult(repo.testConnection(serverUrl, token)) }
     }
 
+    /** 用 6 位配对码登录：兑换出完整令牌与规范化服务器地址后保存进入。 */
+    fun redeemLogin(serverUrl: String, code: String, onDone: (ok: Boolean, message: String?) -> Unit) {
+        viewModelScope.launch {
+            repo.redeem(serverUrl, code)
+                .onSuccess { resp ->
+                    saveAndEnter(resp.serverUrl, resp.token) { ok ->
+                        onDone(ok, if (ok) null else "连接成功但未获取到频道")
+                    }
+                }
+                .onFailure { onDone(false, "配对码无效或已过期：${it.message}") }
+        }
+    }
+
     fun saveAndEnter(serverUrl: String, token: String, onDone: (Boolean) -> Unit) {
         viewModelScope.launch {
             store.save(serverUrl, token)
@@ -109,9 +122,9 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         currentChannel.value?.let { play(it) }
     }
 
-    fun loadEpg(uuid: String) {
+    fun loadEpg(uuid: String, date: String? = null) {
         viewModelScope.launch {
-            repo.epg(uuid).onSuccess { _epg.value = it }
+            repo.epg(uuid, date).onSuccess { _epg.value = it }
         }
     }
 
