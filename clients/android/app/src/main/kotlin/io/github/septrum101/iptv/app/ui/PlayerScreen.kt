@@ -876,7 +876,7 @@ private fun ChannelPanel(
             )
             run {
                     // ---- 二级：频道列表（按频道号排序，常驻）----
-                    LazyColumn(state = channelListState, modifier = Modifier.width(170.dp).fillMaxHeight()) {
+                    LazyColumn(state = channelListState, modifier = Modifier.width(145.dp).fillMaxHeight()) {
                         items(sorted, key = { it.uuid }) { ch ->
                             val isCur = current?.uuid == ch.uuid
                             Row(
@@ -901,16 +901,11 @@ private fun ChannelPanel(
                                     modifier = Modifier.width(36.dp),
                                 )
                                 Column(Modifier.weight(1f)) {
-                                    Text(ch.name, color = Color.White, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(ch.name, color = if (isCur) MaterialTheme.colorScheme.primary else Color.White, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     vm.nowMap.value[ch.uuid]?.let {
                                         Text(it.name, color = Color.White.copy(alpha = 0.5f), style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                 }
-                                Text(
-                                    if (isCur) "节目单 ›" else "",
-                                    color = MaterialTheme.colorScheme.primary,
-                                    style = MaterialTheme.typography.labelSmall,
-                                )
                             }
                         }
                     }
