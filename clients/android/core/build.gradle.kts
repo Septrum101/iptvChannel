@@ -31,5 +31,8 @@ dependencies {
 
     api("androidx.media3:media3-exoplayer:1.4.1")
     implementation("androidx.media3:media3-exoplayer-hls:1.4.1")
+
+    // media3 FFmpeg 音频软解扩展（MP2/LPCM 等 IPTV 音频），本地构建产物
+    implementation(files("libs/media3-decoder-ffmpeg.aar"))
     api("androidx.media3:media3-ui:1.4.1")
 }

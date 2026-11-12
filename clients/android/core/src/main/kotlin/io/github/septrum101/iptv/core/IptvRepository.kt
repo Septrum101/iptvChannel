@@ -57,6 +57,13 @@ class IptvRepository {
         }
     }
 
+    suspend fun tvCode(): Result<TvCodeResp> =
+        runCatching { requireApi().tvCode(token) }
+
+    /** 兑换电视配对码；serverUrl 单独传入，电视端尚未 configure 时也可调用。 */
+    suspend fun redeem(serverUrl: String, code: String): Result<RedeemResp> =
+        runCatching { IptvApi.create(serverUrl).redeem(RedeemReq(code)) }
+
     suspend fun epg(uuid: String, date: String? = null): Result<EpgResp> =
         withContext(Dispatchers.IO) {
             runCatching { requireApi().epg(uuid, token, date) }

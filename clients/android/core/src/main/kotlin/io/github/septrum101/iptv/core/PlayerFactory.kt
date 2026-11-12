@@ -3,6 +3,7 @@ package io.github.septrum101.iptv.core
 import android.content.Context
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 
 /**
@@ -13,7 +14,11 @@ import androidx.media3.exoplayer.ExoPlayer
 object PlayerFactory {
 
     fun create(context: Context, url: String, isLiveTs: Boolean = true): ExoPlayer {
-        val player = ExoPlayer.Builder(context).build()
+        // FFmpeg 扩展优先：平台缺 MP2 等 IPTV 音频解码器时用软解兜底
+        val renderersFactory = DefaultRenderersFactory(context)
+            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
+            .setEnableDecoderFallback(true)
+        val player = ExoPlayer.Builder(context, renderersFactory).build()
         player.setMediaItem(buildItem(url, isLiveTs))
         player.prepare()
         player.playWhenReady = true

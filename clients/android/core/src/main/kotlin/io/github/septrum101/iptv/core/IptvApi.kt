@@ -7,6 +7,7 @@ import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
 import retrofit2.http.Body
 import retrofit2.http.GET
+import retrofit2.http.POST
 import retrofit2.http.PUT
 import retrofit2.http.Path
 import retrofit2.http.Query
@@ -44,6 +45,12 @@ interface IptvApi {
 
     @PUT("api/v2/favorites")
     suspend fun putFavorites(@Query("token") token: String, @Body body: FavoritesReq)
+
+    @POST("api/v2/tvcode")
+    suspend fun tvCode(@Query("token") token: String): TvCodeResp
+
+    @POST("api/v2/pairing/redeem")
+    suspend fun redeem(@Body body: RedeemReq): RedeemResp
 
     companion object {
         fun create(baseUrl: String): IptvApi {

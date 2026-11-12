@@ -39,3 +39,4 @@ server/web/*.tsbuildinfo
 # local run
 server/config.yaml
 server/iptvChannel
+*.DS_Store
