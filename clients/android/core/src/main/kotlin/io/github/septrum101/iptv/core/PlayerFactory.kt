@@ -7,8 +7,8 @@ import androidx.media3.exoplayer.ExoPlayer
 
 /**
  * Shared ExoPlayer bootstrap: live streams are progressive MPEG-TS over
- * HTTP, catchup programs are HLS (auto-detected, but TS is hinted because
- * udpxy-style URLs have no extension).
+ * HTTP, catchup programs are proxied HLS. Mime types are set explicitly
+ * because proxy URLs carry no file extension.
  */
 object PlayerFactory {
 
@@ -28,8 +28,12 @@ object PlayerFactory {
 
     private fun buildItem(url: String, isLiveTs: Boolean): MediaItem {
         val builder = MediaItem.Builder().setUri(url)
-        if (isLiveTs && !url.substringBefore('?').endsWith(".m3u8")) {
-            builder.setMimeType(MimeTypes.VIDEO_MP2T)
+        val path = url.substringBefore('?')
+        when {
+            path.endsWith(".m3u8") || path.contains("/hls/pl/") ->
+                builder.setMimeType(MimeTypes.APPLICATION_M3U8)
+            isLiveTs ->
+                builder.setMimeType(MimeTypes.VIDEO_MP2T)
         }
         return builder.build()
     }

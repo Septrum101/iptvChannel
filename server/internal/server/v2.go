@@ -228,6 +228,50 @@ func (s *Server) v2ChannelEPG(c echo.Context) error {
 	return c.JSON(http.StatusOK, map[string]any{"date": date, "programs": out})
 }
 
+// nowEntry is the current program of one channel.
+type nowEntry struct {
+	Name  string `json:"name"`
+	Start int64  `json:"start"`
+	End   int64  `json:"end"`
+}
+
+// v2Now returns the current program of every channel in one call (30s cache)
+// so clients can decorate channel lists without per-channel EPG requests.
+func (s *Server) v2Now(c echo.Context) error {
+	s.nowMu.Lock()
+	if s.nowCache == nil || time.Since(s.nowAt) > 30*time.Second {
+		channels, err := s.st.LoadChannels()
+		if err != nil {
+			s.nowMu.Unlock()
+			return echo.NewHTTPError(http.StatusInternalServerError, err)
+		}
+		today := time.Now().Format("2006-01-02")
+		unix := time.Now().Unix()
+		m := make(map[string]nowEntry, len(channels))
+		for _, ch := range channels {
+			if !ch.Enabled {
+				continue
+			}
+			programs, err := s.st.LoadEPG(ch.UUID, today)
+			if err != nil {
+				continue
+			}
+			for _, p := range programs {
+				if p.Start <= unix && unix < p.End {
+					m[ch.UUID] = nowEntry{Name: p.Name, Start: p.Start, End: p.End}
+					break
+				}
+			}
+		}
+		s.nowCache = m
+		s.nowAt = time.Now()
+	}
+	cached := s.nowCache
+	s.nowMu.Unlock()
+
+	return c.JSON(http.StatusOK, cached)
+}
+
 // v2Favorites lists the caller's favorite channels.
 func (s *Server) v2Favorites(c echo.Context) error {
 	tok := tokenFrom(c)

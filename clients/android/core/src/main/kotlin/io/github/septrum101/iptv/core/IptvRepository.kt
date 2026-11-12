@@ -39,6 +39,11 @@ class IptvRepository {
         runCatching { requireApi().favorites(token) }
     }
 
+    /** 当前各频道正在播放的节目（服务端 30s 缓存） */
+    suspend fun now(): Result<Map<String, NowProgram>> = withContext(Dispatchers.IO) {
+        runCatching { requireApi().now(token) }
+    }
+
     suspend fun saveFavorites(uuids: List<String>): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching { requireApi().putFavorites(token, FavoritesReq(uuids)) }
     }

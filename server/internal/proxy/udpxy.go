@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/http"
 	"sync"
+	"time"
 
 	log "github.com/sirupsen/logrus"
 )
@@ -89,6 +90,13 @@ func (u *Udpxy) Serve(w http.ResponseWriter, r *http.Request, host, channelName 
 	}
 
 	ctx := r.Context()
+
+	// Fail fast when the group never yields a packet (e.g. the host is not
+	// on the IPTV network): otherwise players spin on a silent 200 stream.
+	firstPacket := time.NewTimer(10 * time.Second)
+	defer firstPacket.Stop()
+	gotFirst := false
+
 	for {
 		select {
 		case <-ctx.Done():
@@ -99,6 +107,10 @@ func (u *Udpxy) Serve(w http.ResponseWriter, r *http.Request, host, channelName 
 				// client will report an error and the user can retry.
 				return
 			}
+			if !gotFirst {
+				gotFirst = true
+				firstPacket.Stop()
+			}
 			if _, err := w.Write(pkt); err != nil {
 				return
 			}
@@ -106,6 +118,9 @@ func (u *Udpxy) Serve(w http.ResponseWriter, r *http.Request, host, channelName 
 			if flusher != nil {
 				flusher.Flush()
 			}
+		case <-firstPacket.C:
+			log.Warnf("no data from group %s within 10s, dropping client %s", target, clientIP(r))
+			return
 		}
 	}
 }

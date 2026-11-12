@@ -42,3 +42,6 @@ data class EpgResp(val date: String, val programs: List<Program> = emptyList())
 
 @Serializable
 data class FavoritesReq(val channels: List<String>)
+
+@Serializable
+data class NowProgram(val name: String, val start: Long, val end: Long)

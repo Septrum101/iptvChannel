@@ -35,3 +35,7 @@ clients/android/.idea/
 *.keystore
 .zcode/
 server/web/*.tsbuildinfo
+
+# local run
+server/config.yaml
+server/iptvChannel

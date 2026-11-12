@@ -37,6 +37,7 @@ fun TvBrowseScreen(vm: TvViewModel, onPlay: () -> Unit) {
     val channels by vm.channels.collectAsState()
     val categories by vm.categories.collectAsState()
     val loading by vm.loading.collectAsState()
+    val nowMap by vm.nowMap.collectAsState()
     var category by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) { if (channels.isEmpty()) vm.refreshAll() }
@@ -65,7 +66,7 @@ fun TvBrowseScreen(vm: TvViewModel, onPlay: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             items(shown, key = { it.uuid }) { ch ->
-                TvChannelCard(ch) {
+                TvChannelCard(ch, nowMap[ch.uuid]?.name) {
                     vm.play(ch)
                     onPlay()
                 }
@@ -95,7 +96,7 @@ private fun TvChip(label: String, selected: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun TvChannelCard(channel: Channel, onClick: () -> Unit) {
+private fun TvChannelCard(channel: Channel, now: String?, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     Card(
         onClick = onClick,
@@ -122,10 +123,15 @@ private fun TvChannelCard(channel: Channel, onClick: () -> Unit) {
             Text(
                 channel.name,
                 style = MaterialTheme.typography.titleMedium,
-                maxLines = 2,
+                maxLines = 1,
             )
-            if (channel.favorite) {
-                Text("★ 收藏", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+            Column {
+                now?.let {
+                    Text("正在播 · $it", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.6f), maxLines = 1)
+                }
+                if (channel.favorite) {
+                    Text("★ 收藏", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                }
             }
         }
     }

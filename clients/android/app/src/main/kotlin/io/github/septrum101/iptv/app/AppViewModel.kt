@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import io.github.septrum101.iptv.core.Channel
 import io.github.septrum101.iptv.core.EpgResp
 import io.github.septrum101.iptv.core.IptvRepository
+import io.github.septrum101.iptv.core.NowProgram
 import io.github.septrum101.iptv.core.Program
 import io.github.septrum101.iptv.core.Settings
 import io.github.septrum101.iptv.core.SettingsStore
@@ -37,10 +38,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _epg = MutableStateFlow<EpgResp?>(null)
     val epg: StateFlow<EpgResp?> = _epg
 
+    private val _nowMap = MutableStateFlow<Map<String, NowProgram>>(emptyMap())
+    val nowMap: StateFlow<Map<String, NowProgram>> = _nowMap
+
     // playback state
     val currentChannel = mutableStateOf<Channel?>(null)
     val playUrl = mutableStateOf<String?>(null)
     val isLive = mutableStateOf(true)
+    val epgDate = mutableStateOf<String?>(null) // null = 今天
+
+    /** 当前列表顺序的播放队列，用于播放页上/下一个换台 */
+    val playQueue = mutableStateOf<List<Channel>>(emptyList())
 
     /** Restore persisted credentials, configure the repo, preload channels. */
     fun bootstrap() {
@@ -82,10 +90,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             .onSuccess { _channels.value = it }
             .onFailure { _error.value = it.message }
         repo.refreshFavorites()
+        repo.now().onSuccess { _nowMap.value = it }
         _loading.value = false
     }
 
     fun loadEpg(uuid: String, date: String? = null) {
+        epgDate.value = date
         viewModelScope.launch {
             repo.epg(uuid, date)
                 .onSuccess { _epg.value = it }
@@ -99,7 +109,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         playUrl.value = null
         viewModelScope.launch {
             repo.playUrl(channel.uuid)
-                .onSuccess { (name, url) ->
+                .onSuccess { (_, url) ->
                     isLive.value = true
                     playUrl.value = url
                 }
@@ -117,10 +127,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         currentChannel.value?.let { play(it) }
     }
 
+    /** 播放队列内上/下一个频道；返回新频道（无则 null）。 */
+    fun playNeighbor(delta: Int): Channel? {
+        val queue = playQueue.value
+        val cur = currentChannel.value ?: return null
+        val idx = queue.indexOfFirst { it.uuid == cur.uuid }
+        if (idx < 0) return null
+        val next = queue.getOrNull(idx + delta) ?: return null
+        play(next)
+        return next
+    }
+
     fun toggleFavorite(channel: Channel) {
         viewModelScope.launch {
             if (repo.toggleFavorite(channel)) {
-                // refresh the favorite flags in place
                 _channels.value = _channels.value.map {
                     if (it.uuid == channel.uuid) it.copy(favorite = it.uuid in repo.favoriteUuids) else it
                 }

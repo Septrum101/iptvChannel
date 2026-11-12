@@ -33,9 +33,11 @@ type Client struct {
 func New(apiHost string, ability func() string, snapshotPath string) *Client {
 	c := &Client{
 		http: resty.New().
-			SetTimeout(20 * time.Second).
+			// The ysten platform occasionally takes 10s+ per request;
+			// a generous timeout beats frequent snapshot fallbacks.
+			SetTimeout(45 * time.Second).
 			SetRetryCount(1).
-			SetRetryWaitTime(2*time.Second).
+			SetRetryWaitTime(3*time.Second).
 			SetHeader("Accept-Encoding", "gzip"),
 		apiHost:       apiHost,
 		abilityString: ability,

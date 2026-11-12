@@ -36,6 +36,9 @@ interface IptvApi {
         @Query("date") date: String? = null,
     ): EpgResp
 
+    @GET("api/v2/now")
+    suspend fun now(@Query("token") token: String): Map<String, NowProgram>
+
     @GET("api/v2/favorites")
     suspend fun favorites(@Query("token") token: String): List<Channel>
 

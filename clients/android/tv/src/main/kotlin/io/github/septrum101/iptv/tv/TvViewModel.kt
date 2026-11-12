@@ -9,6 +9,7 @@ import io.github.septrum101.iptv.core.Channel
 import io.github.septrum101.iptv.core.EpgResp
 import io.github.septrum101.iptv.core.IptvRepository
 import io.github.septrum101.iptv.core.Program
+import io.github.septrum101.iptv.core.NowProgram
 import io.github.septrum101.iptv.core.Settings
 import io.github.septrum101.iptv.core.SettingsStore
 import io.github.septrum101.iptv.core.StatusResp
@@ -37,6 +38,9 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _epg = MutableStateFlow<EpgResp?>(null)
     val epg: StateFlow<EpgResp?> = _epg
+
+    private val _nowMap = MutableStateFlow<Map<String, NowProgram>>(emptyMap())
+    val nowMap: StateFlow<Map<String, NowProgram>> = _nowMap
 
     val currentChannel = mutableStateOf<Channel?>(null)
     val playUrl = mutableStateOf<String?>(null)
@@ -79,6 +83,7 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
             .onSuccess { _channels.value = it }
             .onFailure { _message.value = it.message }
         repo.refreshFavorites()
+        repo.now().onSuccess { _nowMap.value = it }
         _loading.value = false
     }
 

@@ -6,6 +6,8 @@ import (
 	"context"
 	"net/http"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/labstack/echo/v4"
 	"github.com/labstack/echo/v4/middleware"
@@ -28,6 +30,10 @@ type Server struct {
 	udpxy  *proxy.Udpxy
 	hls    *proxy.HLS
 	jwtKey []byte
+
+	nowMu    sync.Mutex
+	nowCache map[string]nowEntry
+	nowAt    time.Time
 }
 
 // Deps bundles what New needs.
@@ -153,6 +159,7 @@ func (s *Server) routes() {
 	v2.GET("/channels/:uuid", s.v2ChannelDetail)
 	v2.GET("/channels/:uuid/play", s.v2ChannelPlay)
 	v2.GET("/channels/:uuid/epg", s.v2ChannelEPG)
+	v2.GET("/now", s.v2Now)
 	v2.GET("/favorites", s.v2Favorites)
 	v2.PUT("/favorites", s.v2PutFavorites)
 
