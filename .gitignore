@@ -11,5 +11,27 @@ gen
 *.out
 go.work
 config.yaml
-dist
-dist/
+
+# runtime data (sqlite db, snapshots, hls cache)
+data/
+server/data/
+
+# node
+node_modules/
+
+# frontend build output embedded via go:embed
+# (.gitkeep keeps go:embed happy on fresh clones)
+server/internal/server/web/dist/*
+!server/internal/server/web/dist/.gitkeep
+server/web/dist/
+
+# android
+clients/android/.gradle/
+clients/android/build/
+clients/android/*/build/
+clients/android/local.properties
+clients/android/.kotlin/
+clients/android/.idea/
+*.keystore
+.zcode/
+server/web/*.tsbuildinfo

@@ -1,0 +1,27 @@
+LogLevel: info # trace, debug, info, warn, error, fatal
+Cron: "5 */12 * * *" # same as Cron Expressions
+MaxConcurrent: 5 # not more than 16
+Address: 0.0.0.0:8888
+DataDir: data # SQLite / 快照 / 缓存目录
+
+# 上游数据源（四川电信 ysten 平台，匿名可拉取）
+Source:
+  Provider: ysten
+  ApiHost: "http://183.223.113.218:7070/ysten-wtv-epg/epg/wtv/"
+  AbilityString: '{"userGroupIds":["3174"]}' # 授权频道集合：4136=98台, 3174=成都105台
+  # SnapshotPath: data/chlist_snapshot.json  # 上游不可达时的兜底快照
+  EpgDaysBack: 7 # 回看节目单天数（上游上限）
+  EpgDaysAhead: 2 # 预载未来节目单天数
+
+# 视频代理（需部署在 IPTV 专网内设备上）
+Proxy:
+  Enabled: true
+  ExternalAddr: "" # 对外播放地址前缀，留空按请求地址生成，如 http://192.168.1.10:8888
+  HlsCacheEnabled: false # 回看分片磁盘缓存
+  HlsCacheTTL: 2h
+
+# 管理后台账号（AdminPass 留空则启动时生成随机密码并打印一次）
+Auth:
+  AdminUser: admin
+  AdminPass: ""
+  JwtSecret: "" # 留空自动生成并持久化到数据库

@@ -6,7 +6,7 @@ on:
       - "v*"
 
 permissions:
-    contents: write
+  contents: write
 
 jobs:
   releases-matrix:
@@ -22,15 +22,29 @@ jobs:
           - goarch: arm64
             goos: windows
     steps:
-    - uses: actions/checkout@v3
+    - uses: actions/checkout@v4
+
+    - name: Set up Node
+      uses: actions/setup-node@v4
+      with:
+        node-version: "20"
+
+    - name: Build admin UI
+      run: |
+        cd server/web
+        npm ci
+        npm run build
+
     - name: Get Time
       id: get_time
-      run: echo ::set-output name=BuildTime::$(date -Iseconds)
+      run: echo "BuildTime=$(date -Iseconds)" >> "$GITHUB_OUTPUT"
+
     - uses: wangyoucao577/go-release-action@v1
       with:
         github_token: ${{ secrets.GITHUB_TOKEN }}
+        project_path: ./server
         goos: ${{ matrix.goos }}
         goarch: ${{ matrix.goarch }}
-        binary_name: "iptvChanel"
-        extra_files: LICENSE README.md config.example.yaml
-        ldflags: -X "github.com/${{ github.actor }}/iptvChannel/config.date=${{ steps.get_time.outputs.BuildTime }}" -X "github.com/${{ github.actor }}/iptvChannel/config.version=${{ github.ref_name }}"
+        binary_name: "iptvChannel"
+        extra_files: LICENSE README.md server/config.example.yaml
+        ldflags: -X "github.com/Septrum101/iptvChannel/internal/config.date=${{ steps.get_time.outputs.BuildTime }}" -X "github.com/Septrum101/iptvChannel/internal/config.version=${{ github.ref_name }}"

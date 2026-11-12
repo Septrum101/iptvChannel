@@ -1,0 +1,9 @@
+body {
+  margin: 0;
+  font-family: -apple-system, 'PingFang SC', 'Microsoft YaHei', 'Segoe UI', sans-serif;
+}
+
+/* current program row highlight on the EPG page */
+.epg-now-row td {
+  background: #e6f4ff !important;
+}

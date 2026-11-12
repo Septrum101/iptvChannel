@@ -1,0 +1,247 @@
+package proxy
+
+import (
+	"fmt"
+	"net"
+	"net/http"
+	"sync"
+
+	log "github.com/sirupsen/logrus"
+)
+
+// Udpxy is a built-in udpxy replacement: it joins RTP multicast groups on the
+// IPTV network and re-serves the MPEG-TS payload over HTTP chunked responses.
+type Udpxy struct {
+	mgr   *Manager
+	iface *net.Interface // nil: default multicast interface
+
+	mu     sync.Mutex
+	groups map[string]*mcastGroup
+}
+
+// mcastGroup is one joined multicast address with fan-out to subscribers.
+type mcastGroup struct {
+	owner *Udpxy
+	host  string
+	conn  *net.UDPConn
+
+	mu     sync.Mutex
+	subs   map[chan []byte]struct{}
+	closed bool
+}
+
+// NewUdpxy creates the live proxy.
+func NewUdpxy(mgr *Manager, multicastIface string) (*Udpxy, error) {
+	u := &Udpxy{mgr: mgr, groups: make(map[string]*mcastGroup)}
+	if multicastIface != "" {
+		iface, err := net.InterfaceByName(multicastIface)
+		if err != nil {
+			return nil, fmt.Errorf("multicast interface %q: %w", multicastIface, err)
+		}
+		u.iface = iface
+	}
+	return u, nil
+}
+
+// ParseTarget validates "239.11.0.65:5140" style targets and rejects
+// non-multicast addresses so the proxy cannot be abused as a generic UDP relay.
+func ParseTarget(host string) (string, error) {
+	addr, err := net.ResolveUDPAddr("udp4", host)
+	if err != nil {
+		return "", fmt.Errorf("invalid address %q: %w", host, err)
+	}
+	if !addr.IP.IsMulticast() {
+		return "", fmt.Errorf("address %q is not multicast", host)
+	}
+	return addr.String(), nil
+}
+
+// Serve streams one multicast group to one HTTP client. It blocks until the
+// client disconnects. channelName/tokenID are used for session accounting.
+func (u *Udpxy) Serve(w http.ResponseWriter, r *http.Request, host, channelName string, tokenID int64) {
+	target, err := ParseTarget(host)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	group := u.acquire(target)
+	sub := group.subscribe()
+	if sub == nil {
+		http.Error(w, "multicast group unavailable", http.StatusServiceUnavailable)
+		return
+	}
+
+	session := u.mgr.Start(KindLive, clientIP(r), target, channelName, tokenID)
+	defer func() {
+		u.mgr.Close(session)
+		group.unsubscribe(sub)
+	}()
+
+	w.Header().Set("Content-Type", "video/mp2t")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+
+	flusher, _ := w.(http.Flusher)
+	if flusher != nil {
+		flusher.Flush()
+	}
+
+	ctx := r.Context()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case pkt, ok := <-sub:
+			if !ok {
+				// Group died (e.g. upstream left the IPTV network). The
+				// client will report an error and the user can retry.
+				return
+			}
+			if _, err := w.Write(pkt); err != nil {
+				return
+			}
+			session.addBytes(int64(len(pkt)))
+			if flusher != nil {
+				flusher.Flush()
+			}
+		}
+	}
+}
+
+// acquire returns the group for a target, joining the multicast membership on
+// first use. A failed join yields a closed group; the next acquire retries.
+func (u *Udpxy) acquire(target string) *mcastGroup {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+
+	if g, ok := u.groups[target]; ok {
+		return g
+	}
+
+	g := &mcastGroup{owner: u, host: target, subs: make(map[chan []byte]struct{})}
+	addr, err := net.ResolveUDPAddr("udp4", target)
+	if err != nil {
+		g.close()
+		return g
+	}
+	conn, err := net.ListenMulticastUDP("udp4", u.iface, addr)
+	if err != nil {
+		log.WithError(err).Errorf("join multicast group %s failed", target)
+		g.close()
+		return g
+	}
+	g.conn = conn
+	_ = conn.SetReadBuffer(1 << 20)
+
+	u.groups[target] = g
+	go g.readLoop()
+
+	log.Debugf("joined multicast group %s", target)
+	return g
+}
+
+func (g *mcastGroup) readLoop() {
+	buf := make([]byte, 65536)
+	for {
+		n, err := g.conn.Read(buf)
+		if err != nil {
+			if !g.isClosed() {
+				log.WithError(err).Warnf("multicast read %s failed", g.host)
+			}
+			u_release(g)
+			return
+		}
+		if n == 0 {
+			continue
+		}
+
+		payload := stripRTPHeader(buf[:n])
+		// Copy: packets outlive this iteration through subscriber buffers.
+		pkt := make([]byte, len(payload))
+		copy(pkt, payload)
+
+		g.mu.Lock()
+		if g.closed {
+			g.mu.Unlock()
+			return
+		}
+		for sub := range g.subs {
+			select {
+			case sub <- pkt:
+			default:
+				// Slow consumer: drop the packet instead of blocking the loop.
+			}
+		}
+		g.mu.Unlock()
+	}
+}
+
+// subscribe returns the subscriber channel, or nil when the group is closed.
+func (g *mcastGroup) subscribe() chan []byte {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.closed {
+		return nil
+	}
+	sub := make(chan []byte, 256)
+	g.subs[sub] = struct{}{}
+	return sub
+}
+
+func (g *mcastGroup) unsubscribe(sub chan []byte) {
+	g.mu.Lock()
+	delete(g.subs, sub)
+	empty := len(g.subs) == 0 && !g.closed
+	g.mu.Unlock()
+
+	if empty {
+		u_release(g)
+	}
+}
+
+func (g *mcastGroup) isClosed() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.closed
+}
+
+// close tears the group down once: leaves multicast and wakes all subscribers.
+func (g *mcastGroup) close() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.closed {
+		return
+	}
+	g.closed = true
+	if g.conn != nil {
+		_ = g.conn.Close()
+	}
+	for sub := range g.subs {
+		close(sub)
+	}
+	g.subs = make(map[chan []byte]struct{})
+}
+
+// CountGroups reports joined groups (diagnostics).
+func (u *Udpxy) CountGroups() int {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return len(u.groups)
+}
+
+// u_release shuts a group down and removes it from its owning Udpxy so a
+// later acquire can retry the join. It is a free function to keep the lock
+// order obvious: g.mu is never held while taking owner.mu.
+func u_release(g *mcastGroup) {
+	g.close()
+	if g.owner != nil {
+		g.owner.mu.Lock()
+		if cur, ok := g.owner.groups[g.host]; ok && cur == g {
+			delete(g.owner.groups, g.host)
+		}
+		g.owner.mu.Unlock()
+		log.Debugf("left multicast group %s", g.host)
+	}
+}
