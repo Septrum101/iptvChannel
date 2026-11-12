@@ -543,7 +543,7 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit) {
 
                 // 右下角：设置 + 锁定，仅在频道菜单打开时显示
                 FadeOverlay(
-                    visible = panelOpen && panelTab == 0 && !uiLocked,
+                    visible = panelOpen && !uiLocked, // 面板开着即显示（无论频道列表级还是节目单级）
                     modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 16.dp),
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
