@@ -20,6 +20,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
@@ -871,6 +872,7 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ChannelPanel(
     vm: AppViewModel,
@@ -899,7 +901,9 @@ private fun ChannelPanel(
                 order.filter { byCat.containsKey(it) }.map { it to byCat[it]!! } +
                     byCat.filterKeys { it !in order }.map { it.key to it.value }
             }
-            val cats = remember(grouped) { listOf("全部" to channels) + grouped }
+            // 收藏组（用户自定义，服务端按令牌持久化）固定排在"全部"之后
+            val favList = remember(channels) { channels.filter { it.favorite } }
+            val cats = remember(grouped, favList) { listOf("全部" to channels, "收藏" to favList) + grouped }
             var catSelected by remember { mutableStateOf<String?>(null) } // null = 全部
             val shown = cats.firstOrNull { it.first == (catSelected ?: "全部") }?.second ?: channels
             val sorted = remember(shown) {
@@ -954,6 +958,16 @@ private fun ChannelPanel(
             // 中列：频道列表（点任意频道即换台，节目单跟随）
                     // ---- 二级：频道列表（按频道号排序，常驻）----
                     LazyColumn(state = channelListState, modifier = Modifier.width(168.dp).fillMaxHeight()) {
+                        if (shown === favList && favList.isEmpty()) {
+                            item {
+                                Text(
+                                    "长按频道添加收藏",
+                                    color = Color.White.copy(alpha = 0.4f),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                )
+                            }
+                        }
                         items(sorted, key = { it.uuid }) { ch ->
                             val isCur = current?.uuid == ch.uuid
                             Row(
@@ -962,10 +976,13 @@ private fun ChannelPanel(
                                     .padding(horizontal = 6.dp, vertical = 2.dp)
                                     .clip(RoundedCornerShape(8.dp))
                                     .background(if (isCur) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f) else Color.Transparent)
-                                    .clickable {
-                                        vm.play(ch)
-                                        onPlayChannel()
-                                    }
+                                    .combinedClickable(
+                                        onClick = {
+                                            vm.play(ch)
+                                            onPlayChannel()
+                                        },
+                                        onLongClick = { vm.toggleFavorite(ch) }, // 长按收藏/取消
+                                    )
                                     .padding(horizontal = 8.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
@@ -976,7 +993,13 @@ private fun ChannelPanel(
                                     modifier = Modifier.width(36.dp),
                                 )
                                 Column(Modifier.weight(1f)) {
-                                    Text(ch.name, color = if (isCur) MaterialTheme.colorScheme.primary else Color.White, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (ch.favorite) {
+                                            Text("★", color = MaterialTheme.colorScheme.tertiary, style = MaterialTheme.typography.labelSmall)
+                                            Spacer(Modifier.width(3.dp))
+                                        }
+                                        Text(ch.name, color = if (isCur) MaterialTheme.colorScheme.primary else Color.White, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
                                     vm.nowMap.value[ch.uuid]?.let {
                                         Text(it.name, color = Color.White.copy(alpha = 0.5f), style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
