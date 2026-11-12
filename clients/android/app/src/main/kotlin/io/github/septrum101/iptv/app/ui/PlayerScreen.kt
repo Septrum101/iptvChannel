@@ -920,6 +920,16 @@ private fun ChannelPanel(
                                         Text(it.name, color = Color.White.copy(alpha = 0.5f), style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                 }
+                                // 分辨率角标：4K / HD（超清档）；标清不标
+                                when {
+                                    ch.resolutions.any { it.name.contains("4K") } -> "4K"
+                                    ch.resolutions.any { it.name.contains("超清") || it.name.contains("高清") } -> "HD"
+                                    else -> null
+                                }?.let { badge ->
+                                    Surface(color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.2f), shape = RoundedCornerShape(4.dp)) {
+                                        Text(badge, color = MaterialTheme.colorScheme.tertiary, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp))
+                                    }
+                                }
                             }
                         }
                     }
