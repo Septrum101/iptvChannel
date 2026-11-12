@@ -1038,13 +1038,18 @@ private fun ChannelPanel(
                                     modifier = Modifier.width(36.dp),
                                 )
                                 Column(Modifier.weight(1f)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        if (ch.favorite) {
-                                            Text("★", color = MaterialTheme.colorScheme.tertiary, style = MaterialTheme.typography.labelSmall)
-                                            Spacer(Modifier.width(3.dp))
-                                        }
-                                        Text(ch.name, color = if (isCur) MaterialTheme.colorScheme.primary else Color.White, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    }
+                                    // 收藏以字体颜色强调（tertiary），不加星标图标——不占宽度、长台名不截断
+                                    Text(
+                                        ch.name,
+                                        color = when {
+                                            isCur -> MaterialTheme.colorScheme.primary
+                                            ch.favorite -> MaterialTheme.colorScheme.tertiary
+                                            else -> Color.White
+                                        },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
                                     vm.nowMap.value[ch.uuid]?.let {
                                         Text(it.name, color = Color.White.copy(alpha = 0.5f), style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
