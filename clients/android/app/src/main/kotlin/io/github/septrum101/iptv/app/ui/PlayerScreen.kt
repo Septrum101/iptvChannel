@@ -934,7 +934,7 @@ private fun ChannelPanel(
         modifier = Modifier
             .width(648.dp)
             .fillMaxHeight()
-            .background(Color(0x99101014))
+            .background(Color(0xB3101014))
             .statusBarsPadding(),
     ) {
         Row(modifier = Modifier.weight(1f)) {
