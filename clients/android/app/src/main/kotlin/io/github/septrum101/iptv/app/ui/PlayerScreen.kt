@@ -801,6 +801,7 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit) {
                 ChannelPanel(
                     vm = vm,
                     channels = channels,
+                    panelOpen = panelOpen,
                     level = panelTab,
                     onLevelChange = { panelTab = it },
                     epgPrograms = epg?.programs ?: emptyList(),
@@ -816,6 +817,7 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit) {
 private fun ChannelPanel(
     vm: AppViewModel,
     channels: List<Channel>,
+    panelOpen: Boolean,
     level: Int,
     onLevelChange: (Int) -> Unit,
     epgPrograms: List<io.github.septrum101.iptv.core.Program>,
@@ -843,6 +845,14 @@ private fun ChannelPanel(
             val shown = cats.firstOrNull { it.first == (catSelected ?: "全部") }?.second ?: channels
             val sorted = remember(shown) {
                 shown.sortedBy { it.num.toIntOrNull() ?: Int.MAX_VALUE }
+            }
+
+            // 面板打开时滚动到当前播放的频道（当前分类不含则不动）
+            LaunchedEffect(panelOpen, current?.uuid, catSelected) {
+                if (panelOpen) {
+                    val idx = sorted.indexOfFirst { it.uuid == current?.uuid }
+                    if (idx > 0) channelListState.scrollToItem(idx)
+                }
             }
 
             LazyColumn(modifier = Modifier.width(56.dp).fillMaxHeight()) {
