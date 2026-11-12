@@ -80,6 +80,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
@@ -858,9 +859,11 @@ private fun ChannelPanel(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                            .clip(RoundedCornerShape(8.dp))
                             .background(if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.22f) else Color.Transparent)
                             .clickable { catSelected = if (cat == "全部") null else cat }
-                            .padding(vertical = 12.dp),
+                            .padding(vertical = 10.dp),
                         horizontalArrangement = Arrangement.Center,
                     ) {
                         Text(
@@ -883,12 +886,14 @@ private fun ChannelPanel(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    .clip(RoundedCornerShape(8.dp))
                                     .background(if (isCur) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f) else Color.Transparent)
                                     .clickable {
                                         vm.play(ch)
                                         onPlayChannel()
                                     }
-                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                    .padding(horizontal = 8.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
@@ -1056,9 +1061,11 @@ private fun EpgContent(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                            .clip(RoundedCornerShape(8.dp))
                             .background(if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.22f) else Color.Transparent)
                             .clickable { dateSelected = date }
-                            .padding(vertical = 12.dp),
+                            .padding(vertical = 10.dp),
                         horizontalArrangement = Arrangement.Center,
                     ) {
                         Text(
