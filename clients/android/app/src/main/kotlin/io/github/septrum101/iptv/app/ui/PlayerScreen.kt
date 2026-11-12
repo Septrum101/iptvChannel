@@ -900,14 +900,12 @@ private fun ChannelPanel(
                                     style = MaterialTheme.typography.labelMedium,
                                     modifier = Modifier.width(36.dp),
                                 )
-                                Text(
-                                    ch.name,
-                                    color = Color.White,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f),
-                                )
+                                Column(Modifier.weight(1f)) {
+                                    Text(ch.name, color = Color.White, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    vm.nowMap.value[ch.uuid]?.let {
+                                        Text(it.name, color = Color.White.copy(alpha = 0.5f), style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
                                 Text(
                                     if (isCur) "节目单 ›" else "",
                                     color = MaterialTheme.colorScheme.primary,
