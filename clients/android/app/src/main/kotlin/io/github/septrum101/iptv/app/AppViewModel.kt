@@ -119,7 +119,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             repo.epg(uuid, date)
                 .onSuccess { _epg.value = it }
-                .onFailure { _epg.value = EpgResp(date ?: "", emptyList()) }
+                // 失败保留现有节目单：清空会让列表滚动位置归零（轮询超时即表现为"跳回第一行"）
+                .onFailure { }
         }
     }
 
