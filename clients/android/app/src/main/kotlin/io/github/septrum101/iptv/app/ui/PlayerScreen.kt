@@ -930,15 +930,13 @@ private fun ChannelPanel(
                             alpha = lvlAnim
                         },
                 ) {
-                    // 节目单未展开时移出可视区，不参与点击
-                    if (level == 1 || lvlAnim > 0.02f) {
-                        EpgContent(
-                            vm = vm,
-                            epgPrograms = epgPrograms,
-                            onPlayCatchup = onPlayCatchup,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
+                    // 常驻组合（保住滚动位置/选中日期），未展开时被 Box 裁剪在可视区外
+                    EpgContent(
+                        vm = vm,
+                        epgPrograms = epgPrograms,
+                        onPlayCatchup = onPlayCatchup,
+                        modifier = Modifier.fillMaxSize().graphicsLayer { alpha = lvlAnim },
+                    )
                 }
             }
         }
