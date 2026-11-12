@@ -8,6 +8,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,6 +28,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Refresh
@@ -49,11 +51,13 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -70,6 +74,7 @@ import io.github.septrum101.iptv.app.AppViewModel
 import io.github.septrum101.iptv.core.Channel
 import io.github.septrum101.iptv.core.PlayerFactory
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -111,6 +116,9 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit) {
     var buffering by remember { mutableStateOf(true) }
     var playerError by remember { mutableStateOf<String?>(null) }
     var catchupProgress by remember { mutableStateOf(0f) }
+    var speedActive by remember { mutableStateOf(false) } // 正在长按 2x
+    var holdHandled by remember { mutableStateOf(false) } // 长按后抑制本次点击
+    val gestureScope = rememberCoroutineScope()
 
     LaunchedEffect(uuid) {
         val ch = vm.channels.value.firstOrNull { it.uuid == uuid }
@@ -167,6 +175,12 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit) {
         }
     }
 
+    // 切换节目/频道时复位倍速状态
+    LaunchedEffect(url) {
+        speedActive = false
+        holdHandled = false
+    }
+
     // 控制层 4 秒自动隐藏
     LaunchedEffect(controlsVisible, playerError, buffering, panelOpen) {
         if (controlsVisible && playerError == null && !buffering && !panelOpen) {
@@ -192,11 +206,41 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit) {
     Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
         Row(modifier = Modifier.fillMaxSize()) {
             // ---- 播放区域 ----
+            // 点击：切换控制层；回看时长按：2 倍速，松开恢复。
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
-                    .clickable { controlsVisible = !controlsVisible },
+                    .pointerInput(isLive, url) {
+                        detectTapGestures(
+                            onTap = {
+                                if (holdHandled) {
+                                    holdHandled = false
+                                    return@detectTapGestures
+                                }
+                                controlsVisible = !controlsVisible
+                            },
+                            onPress = {
+                                val speedJob = gestureScope.launch {
+                                    delay(400)
+                                    if (!isLive) {
+                                        player?.setPlaybackSpeed(2f)
+                                        speedActive = true
+                                        holdHandled = true
+                                    }
+                                }
+                                try {
+                                    awaitRelease()
+                                } finally {
+                                    speedJob.cancel()
+                                    if (speedActive) {
+                                        player?.setPlaybackSpeed(1f)
+                                        speedActive = false
+                                    }
+                                }
+                            },
+                        )
+                    },
             ) {
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
@@ -227,6 +271,29 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit) {
                 if (buffering && playerError == null && url != null) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator(color = Color.White)
+                    }
+                }
+
+                // 长按 2 倍速指示
+                if (speedActive) {
+                    Surface(
+                        color = Color(0xCC000000),
+                        shape = RoundedCornerShape(20.dp),
+                        modifier = Modifier.align(Alignment.Center),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        ) {
+                            Icon(
+                                Icons.Filled.FastForward,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("2倍速中", color = Color.White, style = MaterialTheme.typography.titleSmall)
+                        }
                     }
                 }
 
