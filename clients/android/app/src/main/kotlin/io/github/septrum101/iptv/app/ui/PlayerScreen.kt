@@ -906,7 +906,6 @@ private fun ChannelPanel(
                             }
                         }
                     }
-                }
                 // 右列：当前频道节目单（常驻，换台自动跟随）
                 EpgContent(
                     vm = vm,
@@ -914,6 +913,7 @@ private fun ChannelPanel(
                     onPlayCatchup = onPlayCatchup,
                     modifier = Modifier.weight(1f),
                 )
+            }
         }
     }
 
