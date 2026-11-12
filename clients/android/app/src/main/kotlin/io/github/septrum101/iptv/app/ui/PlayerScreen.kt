@@ -1021,8 +1021,8 @@ private fun EpgContent(
                 kotlinx.coroutines.delay(50) // 等列表布局
                 val now = System.currentTimeMillis() / 1000
                 var idx = epgPrograms.indexOfFirst { it.start <= now && now < it.end }
-                if (idx < 0) idx = epgPrograms.indexOfFirst { it.start > now } // 跨日节目归昨天：定位到下一条将播
-                if (idx > 0) progListState.scrollToItem(idx)
+                if (idx < 0) idx = epgPrograms.indexOfFirst { it.start > now } // 跨日/休台：定位到下一条将播
+                if (idx >= 0) progListState.scrollToItem(idx) // 列表为倒序，idx=0（最新条）同样是有效定位
             }
         }
 
