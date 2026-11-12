@@ -51,6 +51,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val playUrl = mutableStateOf<String?>(null)
     val isLive = mutableStateOf(true)
     val epgDate = mutableStateOf<String?>(null) // null = 今天
+    /** 当前 _epg 属于哪个频道（换台后等待新数据时的归属校验） */
+    val epgChannel = mutableStateOf<String?>(null)
 
     /** 当前列表顺序的播放队列，用于播放页上/下一个换台 */
     val playQueue = mutableStateOf<List<Channel>>(emptyList())
@@ -121,6 +123,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             repo.epg(uuid, date)
                 .onSuccess {
                     android.util.Log.d("EPGDBG", "load ok uuid=$uuid date=${it.date} programs=${it.programs.size}")
+                    epgChannel.value = uuid
                     _epg.value = it
                 }
                 // 失败保留现有节目单：清空会让列表滚动位置归零（轮询超时即表现为"跳回第一行"）

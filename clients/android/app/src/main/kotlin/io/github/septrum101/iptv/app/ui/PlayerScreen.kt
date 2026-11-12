@@ -1012,11 +1012,11 @@ private fun EpgContent(
 
         // 定位到正在播放的节目：面板打开边沿 + 换台时触发（与频道列表定位对齐）；
         // 面板开着时的轮询刷新、用户浏览不会重定位。
-        LaunchedEffect(panelOpen, sel) {
+        LaunchedEffect(panelOpen, sel, current?.uuid) {
             if (panelOpen && sel == todayFull) {
-                // 等待节目数据（换台后异步加载）
-                snapshotFlow { epgPrograms }
-                    .filter { it.isNotEmpty() }
+                // 等待「当前频道」的节目数据（换台后旧频道数据会短暂残留，按归属校验）
+                snapshotFlow { if (vm.epgChannel.value == current?.uuid) epgPrograms else null }
+                    .filter { !it.isNullOrEmpty() }
                     .first()
                 kotlinx.coroutines.delay(50) // 等列表布局
                 val now = System.currentTimeMillis() / 1000
