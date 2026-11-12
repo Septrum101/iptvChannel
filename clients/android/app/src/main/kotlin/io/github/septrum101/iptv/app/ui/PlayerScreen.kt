@@ -110,7 +110,10 @@ import androidx.media3.ui.PlayerView
 import io.github.septrum101.iptv.app.AppViewModel
 import io.github.septrum101.iptv.core.Channel
 import io.github.septrum101.iptv.core.PlayerFactory
+import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -937,6 +940,7 @@ private fun ChannelPanel(
                 EpgContent(
                     vm = vm,
                     epgPrograms = epgPrograms,
+                    panelOpen = panelOpen,
                     onPlayCatchup = onPlayCatchup,
                     modifier = Modifier.weight(1f),
                 )
@@ -948,6 +952,7 @@ private fun ChannelPanel(
 private fun EpgContent(
     vm: AppViewModel,
     epgPrograms: List<io.github.septrum101.iptv.core.Program>,
+    panelOpen: Boolean,
     onPlayCatchup: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -996,16 +1001,19 @@ private fun EpgContent(
             }
         }
 
-        // "今天"定位到正在播放的节目（仅首次数据到达时滚一次，轮询刷新不重置浏览位置）
-        var located by remember(sel) { mutableStateOf(false) }
-        LaunchedEffect(sel, epgPrograms) {
-            if (!located && sel == todayFull && epgPrograms.isNotEmpty()) {
+        // 定位到正在播放的节目：面板打开边沿 + 换台时触发（与频道列表定位对齐）；
+        // 面板开着时的轮询刷新、用户浏览不会重定位。
+        LaunchedEffect(panelOpen, sel) {
+            if (panelOpen && sel == todayFull) {
+                // 等待节目数据（换台后异步加载）
+                snapshotFlow { epgPrograms }
+                    .filter { it.isNotEmpty() }
+                    .first()
+                kotlinx.coroutines.delay(50) // 等列表布局
                 val now = System.currentTimeMillis() / 1000
-                val idx = epgPrograms.indexOfFirst { it.start <= now && now < it.end }
-                if (idx >= 0) {
-                    progListState.scrollToItem(idx)
-                    located = true
-                }
+                var idx = epgPrograms.indexOfFirst { it.start <= now && now < it.end }
+                if (idx < 0) idx = epgPrograms.indexOfFirst { it.start > now } // 跨日节目归昨天：定位到下一条将播
+                if (idx > 0) progListState.scrollToItem(idx)
             }
         }
 
