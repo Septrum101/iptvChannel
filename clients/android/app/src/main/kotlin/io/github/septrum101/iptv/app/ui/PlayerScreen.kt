@@ -1072,15 +1072,23 @@ private fun EpgContent(
         // 面板开着时的轮询刷新、用户浏览不会重定位。
         LaunchedEffect(panelOpen, sel, current?.uuid) {
             if (panelOpen && sel == todayFull) {
-                // 等待「当前频道」的节目数据（换台后旧频道数据会短暂残留，按归属校验）
-                snapshotFlow { if (vm.epgChannel.value == current?.uuid) epgPrograms else null }
-                    .filter { !it.isNullOrEmpty() }
-                    .first()
+                // 等待「当前频道」的节目数据：轮询读 VM 的 StateFlow（快照体系追踪不到
+                // Compose 参数，之前 snapshotFlow 读到的始终是启动时捕获的旧列表）
+                val uuid = current?.uuid
+                val ready = kotlinx.coroutines.withTimeoutOrNull(5_000) {
+                    while (!(vm.epgChannel.value == uuid && !vm.epg.value?.programs.isNullOrEmpty())) {
+                        kotlinx.coroutines.delay(100)
+                    }
+                    true
+                } == true
                 kotlinx.coroutines.delay(50) // 等列表布局
-                val now = System.currentTimeMillis() / 1000
-                var idx = epgPrograms.indexOfFirst { it.start <= now && now < it.end }
-                if (idx < 0) idx = epgPrograms.indexOfFirst { it.start > now } // 跨日/休台：定位到下一条将播
-                if (idx >= 0) progListState.scrollToItem(idx) // 列表为倒序，idx=0（最新条）同样是有效定位
+                val programs = vm.epg.value?.programs ?: emptyList()
+                if (ready) {
+                    val now = System.currentTimeMillis() / 1000
+                    var idx = programs.indexOfFirst { it.start <= now && now < it.end }
+                    if (idx < 0) idx = programs.indexOfFirst { it.start > now } // 跨日/休台：定位到下一条将播
+                    if (idx >= 0) progListState.scrollToItem(idx) // 列表为倒序，idx=0（最新条）同样是有效定位
+                }
             }
         }
 
