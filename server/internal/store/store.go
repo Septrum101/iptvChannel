@@ -2,6 +2,8 @@
 package store
 
 import (
+	"strings"
+	"math/big"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -71,6 +73,18 @@ CREATE TABLE IF NOT EXISTS epg (
 	channel_uuid TEXT NOT NULL,
 	date         TEXT NOT NULL,
 	programs     TEXT NOT NULL,
+	PRIMARY KEY (channel_uuid, date)
+);
+CREATE TABLE IF NOT EXISTS pairings (
+	code        TEXT PRIMARY KEY,
+	plaintext   TEXT NOT NULL,
+	name        TEXT NOT NULL,
+	expires_at  INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS epg_refresh (
+	channel_uuid TEXT NOT NULL,
+	date         TEXT NOT NULL,
+	updated_at   INTEGER NOT NULL,
 	PRIMARY KEY (channel_uuid, date)
 );
 CREATE TABLE IF NOT EXISTS tokens (
@@ -214,17 +228,37 @@ func (s *Store) CountChannels() (int, error) {
 
 // ---------------------------------------------------------------- epg
 
-// UpsertEPG replaces the programs of one channel/day.
+// UpsertEPG replaces the programs of one channel/day and stamps the refresh
+// time used by the stale-while-revalidate EPG logic.
 func (s *Store) UpsertEPG(uuid, date string, programs []model.Program) error {
 	b, err := json.Marshal(programs)
 	if err != nil {
 		return err
 	}
+	now := time.Now().Unix()
 	_, err = s.db.Exec(`
 INSERT INTO epg (channel_uuid, date, programs) VALUES (?, ?, ?)
 ON CONFLICT(channel_uuid, date) DO UPDATE SET programs = excluded.programs`,
 		uuid, date, string(b))
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(`
+INSERT INTO epg_refresh (channel_uuid, date, updated_at) VALUES (?, ?, ?)
+ON CONFLICT(channel_uuid, date) DO UPDATE SET updated_at = excluded.updated_at`,
+		uuid, date, now)
 	return err
+}
+
+// EPGUpdatedAt reports when a channel/day was last fetched. ok=false when the
+// day has never been synced.
+func (s *Store) EPGUpdatedAt(uuid, date string) (t time.Time, ok bool) {
+	var ts int64
+	err := s.db.QueryRow(`SELECT updated_at FROM epg_refresh WHERE channel_uuid = ? AND date = ?`, uuid, date).Scan(&ts)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return time.Unix(ts, 0), true
 }
 
 // LoadEPG returns the programs of one channel/day.
@@ -271,6 +305,54 @@ func (s *Store) DeleteEPGBefore(date string) error {
 }
 
 // ---------------------------------------------------------------- tokens
+
+// CreatePairing binds a 6-digit one-time code to a token plaintext with a TTL.
+func (s *Store) CreatePairing(plaintext, name string, ttl time.Duration) (string, error) {
+	if _, err := s.db.Exec(`DELETE FROM pairings WHERE expires_at < ?`, time.Now().Unix()); err != nil {
+		return "", err
+	}
+	for i := 0; i < 5; i++ {
+		n, err := rand.Int(rand.Reader, big.NewInt(900000))
+		if err != nil {
+			return "", err
+		}
+		code := fmt.Sprintf("%d", 100000+n.Int64())
+		_, err = s.db.Exec(
+			`INSERT INTO pairings (code, plaintext, name, expires_at) VALUES (?, ?, ?, ?)`,
+			code, plaintext, name, time.Now().Add(ttl).Unix(),
+		)
+		if err == nil {
+			return code, nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) && !isUniqueViolation(err) {
+			return "", err
+		}
+	}
+	return "", errors.New("pairing code collision")
+}
+
+// RedeemPairing consumes a code and returns the bound plaintext. ok=false
+// means the code is unknown, expired or already used.
+func (s *Store) RedeemPairing(code string) (plaintext, name string, ok bool, err error) {
+	err = s.db.QueryRow(
+		`SELECT plaintext, name FROM pairings WHERE code = ? AND expires_at >= ?`,
+		code, time.Now().Unix(),
+	).Scan(&plaintext, &name)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", false, nil
+	}
+	if err != nil {
+		return "", "", false, err
+	}
+	if _, err := s.db.Exec(`DELETE FROM pairings WHERE code = ?`, code); err != nil {
+		return "", "", false, err
+	}
+	return plaintext, name, true, nil
+}
+
+func isUniqueViolation(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "UNIQUE")
+}
 
 // CreateToken issues a new device token and returns its plaintext once.
 func (s *Store) CreateToken(name string) (string, model.Token, error) {

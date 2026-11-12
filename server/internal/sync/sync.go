@@ -53,6 +53,30 @@ func (s *Syncer) Run() {
 	s.run(context.Background())
 }
 
+// RefreshChannelDate pulls a single channel/day from upstream and updates the
+// store. Used by the stale-while-revalidate EPG path so freshly-aired programs
+// get their catchup URLs without waiting for the next full sync.
+func (s *Syncer) RefreshChannelDate(uuid, date string) error {
+	day, err := time.ParseInLocation("2006-01-02", date, time.Local)
+	if err != nil {
+		return fmt.Errorf("bad date %q: %w", date, err)
+	}
+	programs, err := s.src.GetEPGs(context.Background(), uuid, day, day)
+	if err != nil {
+		return err
+	}
+	var list []model.Program
+	for _, p := range programs {
+		if p.Date == date {
+			list = append(list, p)
+		}
+	}
+	if len(list) == 0 {
+		return nil // upstream has nothing for that day (e.g. shopping channels)
+	}
+	return s.st.UpsertEPG(uuid, date, list)
+}
+
 // RunAsync triggers a sync in the background (manual refresh from admin UI).
 func (s *Syncer) RunAsync() {
 	go s.run(context.Background())

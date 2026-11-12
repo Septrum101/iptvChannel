@@ -34,6 +34,9 @@ type Server struct {
 	nowMu    sync.Mutex
 	nowCache map[string]nowEntry
 	nowAt    time.Time
+
+	epgMu         sync.Mutex
+	epgRefreshing map[string]bool // in-flight on-demand EPG refreshes (uuid|date)
 }
 
 // Deps bundles what New needs.
@@ -95,6 +98,9 @@ func New(d Deps) (*Server, error) {
 	)
 
 	s.routes()
+	if d.Cfg.Proxy.Enabled {
+		s.WatchActiveEPG() // preheat today's EPG for channels with live viewers
+	}
 
 	return s, nil
 }
@@ -162,6 +168,10 @@ func (s *Server) routes() {
 	v2.GET("/now", s.v2Now)
 	v2.GET("/favorites", s.v2Favorites)
 	v2.PUT("/favorites", s.v2PutFavorites)
+	v2.POST("/tvcode", s.v2TvCode)
+
+	// TV pairing redemption is unauthenticated: the code is the credential.
+	e.POST("/api/v2/pairing/redeem", s.v2RedeemPairing)
 
 	// Admin API.
 	admin := e.Group("/api/admin")

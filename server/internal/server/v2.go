@@ -9,6 +9,8 @@ import (
 
 	"github.com/labstack/echo/v4"
 
+	log "github.com/sirupsen/logrus"
+
 	"github.com/Septrum101/iptvChannel/internal/config"
 	"github.com/Septrum101/iptvChannel/internal/model"
 )
@@ -191,7 +193,9 @@ func (s *Server) v2ChannelPlay(c echo.Context) error {
 }
 
 // v2ChannelEPG returns the program list of a channel/day. Catchup entries
-// carry proxied playlist URLs.
+// carry proxied playlist URLs. Today's/yesterday's data may be refreshed in
+// the background (stale-while-revalidate) so freshly-aired programs gain
+// their catchup URLs within minutes instead of waiting for the next full sync.
 func (s *Server) v2ChannelEPG(c echo.Context) error {
 	uuid := c.Param("uuid")
 	if _, err := s.loadChannel(uuid); err != nil {
@@ -206,6 +210,7 @@ func (s *Server) v2ChannelEPG(c echo.Context) error {
 	if err != nil {
 		return echo.NewHTTPError(http.StatusInternalServerError, err)
 	}
+	s.maybeRefreshEPG(uuid, date, programs)
 
 	type programDTO struct {
 		Name       string `json:"name"`
@@ -349,4 +354,144 @@ func (s *Server) favoriteSet(c echo.Context) map[string]bool {
 		set[u] = true
 	}
 	return set
+}
+
+// ---------------------------------------------------------------- epg swr
+
+const (
+	epgRefreshMinAge  = 10 * time.Minute // throttle per channel/day
+	activeEPGInterval = 15 * time.Minute // active-channel preheat cadence
+)
+
+// maybeRefreshEPG re-fetches a channel/day in the background when the stored
+// copy looks stale: only today/yesterday, only when an already-aired program
+// still lacks its catchup URL, at most once per epgRefreshMinAge per day.
+// The response already returns; the fresh data lands on the next poll.
+func (s *Server) maybeRefreshEPG(uuid, date string, programs []model.Program) {
+	now := time.Now()
+	if date != now.Format("2006-01-02") && date != now.AddDate(0, 0, -1).Format("2006-01-02") {
+		return
+	}
+	need := false
+	for _, p := range programs {
+		if p.End <= now.Unix() && p.CatchupURL == "" {
+			need = true
+			break
+		}
+	}
+	if !need {
+		return
+	}
+	if t, ok := s.st.EPGUpdatedAt(uuid, date); ok && now.Sub(t) < epgRefreshMinAge {
+		return
+	}
+	key := uuid + "|" + date
+	s.epgMu.Lock()
+	if s.epgRefreshing == nil {
+		s.epgRefreshing = make(map[string]bool)
+	}
+	if s.epgRefreshing[key] {
+		s.epgMu.Unlock()
+		return
+	}
+	s.epgRefreshing[key] = true
+	s.epgMu.Unlock()
+
+	go func() {
+		defer func() {
+			s.epgMu.Lock()
+			delete(s.epgRefreshing, key)
+			s.epgMu.Unlock()
+		}()
+		if err := s.syncer.RefreshChannelDate(uuid, date); err != nil {
+			log.WithError(err).WithFields(log.Fields{"channel": uuid, "date": date}).Debug("epg on-demand refresh failed")
+		}
+	}()
+}
+
+// WatchActiveEPG preheats today's EPG for channels with live viewers so the
+// catchup URLs appear without anyone opening the guide. Runs until the server
+// stops; call once from New.
+func (s *Server) WatchActiveEPG() {
+	go func() {
+		t := time.NewTicker(activeEPGInterval)
+		defer t.Stop()
+		for range t.C {
+			names := s.mgr.ActiveChannels()
+			if len(names) == 0 {
+				continue
+			}
+			channels, err := s.st.LoadChannels()
+			if err != nil {
+				continue
+			}
+			byName := make(map[string]string, len(channels))
+			for _, ch := range channels {
+				byName[ch.Name] = ch.UUID
+			}
+			today := time.Now().Format("2006-01-02")
+			for _, name := range names {
+				uuid, ok := byName[name]
+				if !ok {
+					continue
+				}
+				go func(u string) {
+					if err := s.syncer.RefreshChannelDate(u, today); err != nil {
+						log.WithError(err).WithField("channel", u).Debug("epg preheat failed")
+					}
+				}(uuid)
+			}
+		}
+	}()
+}
+
+
+// ---------------------------------------------------------------- tv pairing
+
+const pairingTTL = 10 * time.Minute
+
+// v2TvCode issues a one-time 6-digit pairing code bound to a freshly created
+// device token. Any logged-in client (e.g. the phone app) can generate one so
+// a TV only needs its remote's number keys to sign in.
+func (s *Server) v2TvCode(c echo.Context) error {
+	tok := tokenFrom(c)
+	if tok == nil {
+		return echo.NewHTTPError(http.StatusUnauthorized, "token required")
+	}
+	name := "电视-" + time.Now().Format("0102-1504")
+	plaintext, _, err := s.st.CreateToken(name)
+	if err != nil {
+		return echo.NewHTTPError(http.StatusInternalServerError, err)
+	}
+	code, err := s.st.CreatePairing(plaintext, name, pairingTTL)
+	if err != nil {
+		return echo.NewHTTPError(http.StatusInternalServerError, err)
+	}
+	return c.JSON(http.StatusOK, map[string]any{
+		"code":             code,
+		"name":             name,
+		"expiresInSeconds": int(pairingTTL.Seconds()),
+	})
+}
+
+// v2RedeemPairing swaps a pairing code for the full token + server address.
+// Unauthenticated by design: the code itself is the credential.
+func (s *Server) v2RedeemPairing(c echo.Context) error {
+	var req struct {
+		Code string `json:"code"`
+	}
+	if err := c.Bind(&req); err != nil || len(req.Code) == 0 {
+		return echo.NewHTTPError(http.StatusBadRequest, "code required")
+	}
+	plaintext, _, ok, err := s.st.RedeemPairing(req.Code)
+	if err != nil {
+		return echo.NewHTTPError(http.StatusInternalServerError, err)
+	}
+	if !ok {
+		return echo.NewHTTPError(http.StatusNotFound, "配对码无效或已过期")
+	}
+	return c.JSON(http.StatusOK, map[string]any{
+		"token":     plaintext,
+		"serverUrl": s.externalBase(c),
+	})
 }

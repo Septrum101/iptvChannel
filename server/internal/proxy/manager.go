@@ -72,6 +72,25 @@ func (m *Manager) Start(kind SessionKind, clientIP, target, channel string, toke
 	return s
 }
 
+// ActiveChannels returns the distinct channel names that currently have live
+// sessions. Used to prioritize EPG catchup refreshes for channels people are
+// actually watching.
+func (m *Manager) ActiveChannels() []string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	seen := make(map[string]bool)
+	for _, s := range m.sessions {
+		if s.Kind == KindLive && s.Channel != "" {
+			seen[s.Channel] = true
+		}
+	}
+	out := make([]string, 0, len(seen))
+	for name := range seen {
+		out = append(out, name)
+	}
+	return out
+}
+
 // Close removes a session.
 func (m *Manager) Close(s *Session) {
 	m.mu.Lock()
