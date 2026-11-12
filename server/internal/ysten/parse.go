@@ -73,9 +73,8 @@ func parseChlist(body []byte) ([]model.Channel, error) {
 			if ur.TimeShiftAlias != "" {
 				ch.TimeShiftAlias = ur.TimeShiftAlias
 			}
-			// 4K variants live inside cctv/satellite channels upstream; promote
-			// them to the UHD category so they group together downstream.
-			if strings.Contains(ur.Name, "4K") || strings.Contains(ur.Name, "超清") {
+			// 真 4K 档位才归入"4K"分类；"超清"（高清）档保持频道原生分类。
+			if strings.Contains(ur.Name, "4K") {
 				ch.Category = model.CategoryUHD
 			}
 		}

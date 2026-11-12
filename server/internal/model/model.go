@@ -10,7 +10,7 @@ const (
 	CategoryCCTV  = "央视"
 	CategorySat   = "卫视"
 	CategoryLocal = "本地"
-	CategoryUHD   = "超高清"
+	CategoryUHD   = "4K"
 	CategoryOther = "其他"
 )
 

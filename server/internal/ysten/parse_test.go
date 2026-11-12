@@ -48,7 +48,7 @@ func TestParseChlist(t *testing.T) {
 	for _, ch := range channels {
 		cats[ch.Category]++
 	}
-	for _, want := range []string{"央视", "卫视", "本地", "超高清", "其他"} {
+	for _, want := range []string{"央视", "卫视", "本地", "4K", "其他"} {
 		if cats[want] == 0 {
 			t.Errorf("category %q has no channels", want)
 		}
