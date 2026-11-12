@@ -463,9 +463,9 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit) {
                     }
                 }
 
-                // ---- 顶部叠加层（锁定时隐藏）----
+                // ---- 顶部叠加层（锁定或面板打开时隐藏：信息已在面板内，且避免与面板重叠）----
                 FadeOverlay(
-                    visible = controlsVisible && !uiLocked,
+                    visible = controlsVisible && !uiLocked && !panelOpen,
                     modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth(),
                 ) {
                     Row(
