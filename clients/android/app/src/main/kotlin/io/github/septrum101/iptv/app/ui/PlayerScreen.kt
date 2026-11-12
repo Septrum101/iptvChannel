@@ -5,6 +5,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.media.AudioManager
 import android.content.pm.ActivityInfo
 import android.os.BatteryManager
 import android.os.Build
@@ -20,6 +21,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -54,6 +56,7 @@ import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
@@ -189,6 +192,36 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit) {
 
     // 界面锁：锁定后隐藏控制层；点击屏幕短暂显示解锁按钮
     var uiLocked by remember { mutableStateOf(false) }
+
+    // 快捷手势：左半屏上下滑调亮度，右半屏调音量（滑动中显示中央指示条）
+    val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
+    val maxVolume = remember { audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC) }
+    var brightness by remember { mutableStateOf(0.5f) } // 窗口级亮度，首次手势时同步系统值
+    var volume by remember { mutableStateOf(audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat()) }
+    var gestureIndicator by remember { mutableStateOf<Pair<String, Float>?>(null) } // 名称 to 0..1
+    var brightnessSynced by remember { mutableStateOf(false) }
+    fun syncBrightnessOnce() {
+        if (brightnessSynced) return
+        (context as? Activity)?.window?.attributes?.screenBrightness?.takeIf { it in 0.01f..1f }?.let { brightness = it }
+        brightnessSynced = true
+    }
+
+    // 退出确认
+    var showExitConfirm by remember { mutableStateOf(false) }
+    if (showExitConfirm) {
+        AlertDialog(
+            onDismissRequest = { showExitConfirm = false },
+            title = { Text("退出应用") },
+            text = { Text("确定退出 IPTV Center 吗？将结束播放并清理进程。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    (context as? Activity)?.finishAffinity()
+                    kotlin.system.exitProcess(0)
+                }) { Text("退出") }
+            },
+            dismissButton = { TextButton(onClick = { showExitConfirm = false }) { Text("取消") } },
+        )
+    }
     var lockHintVisible by remember { mutableStateOf(false) }
     LaunchedEffect(lockHintVisible, uiLocked) {
         if (lockHintVisible && uiLocked) {
@@ -302,7 +335,7 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit) {
             uiLocked -> uiLocked = false
             panelOpen -> panelOpen = false
             !isLive -> vm.backToLive()
-            else -> onExit()
+            else -> showExitConfirm = true
         }
     }
 
@@ -389,6 +422,31 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit) {
                         }
                     },
                 )
+
+                // 手势指示条（亮度/音量调节中显示）
+                gestureIndicator?.let { (name, pct) ->
+                    Surface(
+                        color = Color(0xCC101014),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.align(Alignment.Center),
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp).width(200.dp),
+                        ) {
+                            Text(
+                                "$name ${(pct * 100).toInt()}%",
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            LinearProgressIndicator(
+                                progress = { pct },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
+                }
 
                 // 缓冲中：频道名 + 加载动画，避免纯黑屏
                 if (buffering && playerError == null && url != null) {
@@ -478,8 +536,8 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit) {
                             .padding(horizontal = 8.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        IconButton(onClick = onExit) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回", tint = Color.White)
+                        IconButton(onClick = { showExitConfirm = true }) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, "退出", tint = Color.White)
                         }
                         Column {
                             Row(verticalAlignment = Alignment.CenterVertically) {
