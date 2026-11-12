@@ -1002,7 +1002,7 @@ private fun ChannelPanel(
             // ---- 右：频道列表 ⇄ 节目单（当前频道的下一级）----
             // 中列：频道列表（点任意频道即换台，节目单跟随）
                     // ---- 二级：频道列表（按频道号排序，常驻）----
-                    LazyColumn(state = channelListState, modifier = Modifier.width(168.dp).fillMaxHeight()) {
+                    LazyColumn(state = channelListState, modifier = Modifier.width(184.dp).fillMaxHeight()) {
                         if (shown === favList && favList.isEmpty()) {
                             item {
                                 Text(
