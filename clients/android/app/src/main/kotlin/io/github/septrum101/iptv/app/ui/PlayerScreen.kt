@@ -475,10 +475,21 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit) {
                                 style = MaterialTheme.typography.labelMedium,
                             )
                             Spacer(Modifier.height(8.dp))
-                            LinearProgressIndicator(
-                                progress = { pct },
-                                modifier = Modifier.fillMaxWidth(),
-                            )
+                            // 自绘进度条（M3 LinearProgressIndicator 轨道末端自带 stop 圆点，去掉）
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(5.dp)
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(Color.White.copy(alpha = 0.2f)),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(pct)
+                                        .fillMaxHeight()
+                                        .background(MaterialTheme.colorScheme.primary),
+                                )
+                            }
                         }
                     }
                 }
