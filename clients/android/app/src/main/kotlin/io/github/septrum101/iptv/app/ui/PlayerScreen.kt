@@ -217,7 +217,6 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit) {
     var player by remember { mutableStateOf<ExoPlayer?>(null) }
     var controlsVisible by remember { mutableStateOf(true) }
     var panelOpen by remember { mutableStateOf(false) }
-    var panelTab by remember { mutableStateOf(0) }
     var buffering by remember { mutableStateOf(true) }
     var playerError by remember { mutableStateOf<String?>(null) }
     var catchupProgress by remember { mutableStateOf(0f) }
@@ -297,7 +296,6 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit) {
     BackHandler {
         when {
             uiLocked -> uiLocked = false
-            panelOpen && panelTab == 1 -> panelTab = 0 // 节目单退回频道列表
             panelOpen -> panelOpen = false
             !isLive -> vm.backToLive()
             else -> onExit()
@@ -456,7 +454,7 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit) {
                                     Text("重试")
                                 }
                                 Spacer(Modifier.width(12.dp))
-                                Surface(onClick = { panelTab = 1; panelOpen = true }, shape = RoundedCornerShape(20.dp)) {
+                                Surface(onClick = { panelOpen = true }, shape = RoundedCornerShape(20.dp)) {
                                     Text("看回看", Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = MaterialTheme.colorScheme.primary)
                                 }
                             }
@@ -802,8 +800,6 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit) {
                     vm = vm,
                     channels = channels,
                     panelOpen = panelOpen,
-                    level = panelTab,
-                    onLevelChange = { panelTab = it },
                     epgPrograms = epg?.programs ?: emptyList(),
                     onPlayChannel = { /* vm.play 已切换，保持面板打开便于连续换台 */ },
                     onPlayCatchup = { vm.playCatchup(it); panelOpen = false; controlsVisible = true },
@@ -818,8 +814,6 @@ private fun ChannelPanel(
     vm: AppViewModel,
     channels: List<Channel>,
     panelOpen: Boolean,
-    level: Int,
-    onLevelChange: (Int) -> Unit,
     epgPrograms: List<io.github.septrum101.iptv.core.Program>,
     onPlayChannel: () -> Unit,
     onPlayCatchup: (String) -> Unit,
@@ -881,13 +875,7 @@ private fun ChannelPanel(
             }
 
             // ---- 右：频道列表 ⇄ 节目单（当前频道的下一级）----
-            // 二级：频道列表（常驻窄列，与分类列同级级联）
-            val lvlAnim by androidx.compose.animation.core.animateFloatAsState(
-                targetValue = if (level == 1) 1f else 0f,
-                animationSpec = androidx.compose.animation.core.tween(220),
-                label = "levelSlide",
-            )
-            run {
+            // 中列：频道列表（点任意频道即换台，节目单跟随）
                     // ---- 二级：频道列表（按频道号排序，常驻）----
                     LazyColumn(state = channelListState, modifier = Modifier.width(145.dp).fillMaxHeight()) {
                         items(sorted, key = { it.uuid }) { ch ->
@@ -897,12 +885,8 @@ private fun ChannelPanel(
                                     .fillMaxWidth()
                                     .background(if (isCur) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f) else Color.Transparent)
                                     .clickable {
-                                        if (isCur) {
-                                            onLevelChange(1) // 点"播放中"频道进入它的节目单
-                                        } else {
-                                            vm.play(ch)
-                                            onPlayChannel()
-                                        }
+                                        vm.play(ch)
+                                        onPlayChannel()
                                     }
                                     .padding(horizontal = 12.dp, vertical = 9.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -923,39 +907,13 @@ private fun ChannelPanel(
                         }
                     }
                 }
-                // 三级：当前频道节目单——从频道列表右缘推出（与 分类→频道 同款级联）
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clipToBounds()
-                        .graphicsLayer {
-                            translationX = size.width * (1f - lvlAnim)
-                            alpha = lvlAnim
-                        },
-                ) {
-                    // 常驻组合（保住滚动位置/选中日期），未展开时整体透明
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer { alpha = lvlAnim },
-                    ) {
-                        EpgContent(
-                            vm = vm,
-                            epgPrograms = epgPrograms,
-                            onPlayCatchup = onPlayCatchup,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                        // 未展开（或动画中）时用透明遮罩吞掉点击，防止误触不可见的节目项
-                        if (lvlAnim < 0.99f) {
-                            androidx.compose.foundation.layout.Spacer(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .pointerInput(Unit) { detectTapGestures { } },
-                            )
-                        }
-                    }
-                }
-            }
+                // 右列：当前频道节目单（常驻，换台自动跟随）
+                EpgContent(
+                    vm = vm,
+                    epgPrograms = epgPrograms,
+                    onPlayCatchup = onPlayCatchup,
+                    modifier = Modifier.weight(1f),
+                )
         }
     }
 
@@ -1045,6 +1003,9 @@ private fun EpgContent(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    if (epgPrograms.isEmpty()) {
+                        android.util.Log.d("EPGDBG", "EMPTY RENDER sel=$sel dateSelected=$dateSelected channel=${current?.name}")
+                    }
                     LazyColumn(state = progListState, modifier = Modifier.weight(1f)) {
                         if (epgPrograms.isEmpty()) {
                             item {

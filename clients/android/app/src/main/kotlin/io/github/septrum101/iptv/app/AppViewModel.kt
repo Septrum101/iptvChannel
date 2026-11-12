@@ -115,12 +115,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun loadEpg(uuid: String, date: String? = null) {
+        android.util.Log.d("EPGDBG", "load start uuid=$uuid date=$date from=${Throwable().stackTrace.getOrNull(1)}")
         epgDate.value = date
         viewModelScope.launch {
             repo.epg(uuid, date)
-                .onSuccess { _epg.value = it }
+                .onSuccess {
+                    android.util.Log.d("EPGDBG", "load ok uuid=$uuid date=${it.date} programs=${it.programs.size}")
+                    _epg.value = it
+                }
                 // 失败保留现有节目单：清空会让列表滚动位置归零（轮询超时即表现为"跳回第一行"）
-                .onFailure { }
+                .onFailure { android.util.Log.w("EPGDBG", "load FAIL uuid=$uuid date=$date err=${it.message}") }
         }
     }
 
