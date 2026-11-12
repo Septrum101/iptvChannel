@@ -56,7 +56,7 @@ func New(d Deps) (*Server, error) {
 	}
 
 	if d.Cfg.Proxy.Enabled {
-		u, err := proxy.NewUdpxy(s.mgr, "")
+		u, err := proxy.NewUdpxy(s.mgr, d.Cfg.Proxy.MulticastInterface)
 		if err != nil {
 			return nil, err
 		}

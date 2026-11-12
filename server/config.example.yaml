@@ -17,6 +17,7 @@ Source:
 Proxy:
   Enabled: true
   ExternalAddr: "" # 对外播放地址前缀，留空按请求地址生成，如 http://192.168.1.10:8888
+  MulticastInterface: "" # 组播收流网卡名，如 eth0.45；留空用系统默认组播接口
   HlsCacheEnabled: false # 回看分片磁盘缓存
   HlsCacheTTL: 2h
 

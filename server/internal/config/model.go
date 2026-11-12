@@ -27,11 +27,12 @@ type Source struct {
 
 // Proxy controls the built-in video proxy (udpxy + HLS).
 type Proxy struct {
-	Enabled         bool          `yaml:"Enabled"`
-	ExternalAddr    string        `yaml:"ExternalAddr"`
-	HlsCacheEnabled bool          `yaml:"HlsCacheEnabled"`
-	HlsCacheDir     string        `yaml:"HlsCacheDir"`
-	HlsCacheTTL     time.Duration `yaml:"HlsCacheTTL"`
+	Enabled            bool          `yaml:"Enabled"`
+	ExternalAddr       string        `yaml:"ExternalAddr"`
+	MulticastInterface string        `yaml:"MulticastInterface"`
+	HlsCacheEnabled    bool          `yaml:"HlsCacheEnabled"`
+	HlsCacheDir        string        `yaml:"HlsCacheDir"`
+	HlsCacheTTL        time.Duration `yaml:"HlsCacheTTL"`
 }
 
 // Auth holds admin credentials for the management console.

@@ -1,23 +1,27 @@
 package io.github.septrum101.iptv.app.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -28,16 +32,13 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -47,6 +48,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -57,7 +59,6 @@ import kotlinx.coroutines.launch
 private const val TAB_FAVORITES = "收藏"
 
 /** 频道浏览主页：搜索 + 分类 + 正在播 + 收藏。 */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MainScreen(vm: AppViewModel, onPlayChannel: (Channel) -> Unit) {
     val channels by vm.channels.collectAsState()
@@ -82,56 +83,87 @@ fun MainScreen(vm: AppViewModel, onPlayChannel: (Channel) -> Unit) {
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        TopAppBar(
-            title = {
-                Column {
-                    Text("IPTV Center", fontWeight = FontWeight.Bold)
-                    Text(
-                        "${channels.size} 个频道",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.outline,
-                    )
-                }
-            },
-            actions = {
-                if (loading) {
-                    CircularProgressIndicator(Modifier.padding(end = 16.dp).size(20.dp), strokeWidth = 2.dp)
-                }
-                IconButton(onClick = { scope.launch { vm.refreshAll() } }) {
-                    Icon(Icons.Filled.Refresh, contentDescription = "刷新")
-                }
-            },
-        )
+    // safeDrawing：横竖屏下都避开状态栏、导航栏与挖孔
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .windowInsetsPadding(WindowInsets.safeDrawing),
+    ) {
+        // ---- 头部 ----
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 10.dp, bottom = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "IPTV Center",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    buildString {
+                        append("${channels.size} 个频道")
+                        if (nowMap.isNotEmpty()) append(" · ${nowMap.size} 个正在播")
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.outline,
+                )
+            }
+            if (loading) {
+                CircularProgressIndicator(Modifier.padding(end = 14.dp).size(18.dp), strokeWidth = 2.dp)
+            }
+            IconButton(onClick = { scope.launch { vm.refreshAll() } }) {
+                Icon(Icons.Filled.Refresh, contentDescription = "刷新")
+            }
+        }
 
-        OutlinedTextField(
+        // ---- 搜索 ----
+        TextField(
             value = search,
             onValueChange = { search = it },
-            placeholder = { Text("搜索频道 / 频道号") },
-            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+            placeholder = {
+                Text("搜索频道 / 频道号", color = MaterialTheme.colorScheme.outline)
+            },
+            leadingIcon = {
+                Icon(Icons.Filled.Search, contentDescription = null, tint = MaterialTheme.colorScheme.outline)
+            },
             trailingIcon = {
                 if (search.isNotBlank()) {
-                    IconButton(onClick = { search = "" }) { Icon(Icons.Filled.Close, contentDescription = "清除") }
+                    IconButton(onClick = { search = "" }) {
+                        Icon(Icons.Filled.Close, contentDescription = "清除", tint = MaterialTheme.colorScheme.outline)
+                    }
                 }
             },
             singleLine = true,
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+            shape = RoundedCornerShape(14.dp),
+            colors = TextFieldDefaults.colors(
+                focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                focusedIndicatorColor = Color.Transparent,
+                unfocusedIndicatorColor = Color.Transparent,
+                cursorColor = MaterialTheme.colorScheme.primary,
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 6.dp)
+                .height(54.dp),
         )
 
-        ScrollableTabRow(
-            selectedTabIndex = tabs.indexOf(activeTab).coerceAtLeast(0),
-            edgePadding = 16.dp,
-            divider = {},
+        // ---- 分类胶囊 ----
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(vertical = 6.dp),
         ) {
-            tabs.forEach { name ->
-                Tab(
+            itemsIndexed(tabs) { _, name ->
+                CategoryPill(
+                    label = name,
                     selected = activeTab == name && search.isBlank(),
                     onClick = {
                         search = ""
                         tab = name
                     },
-                    text = { Text(name) },
                 )
             }
         }
@@ -141,12 +173,16 @@ fun MainScreen(vm: AppViewModel, onPlayChannel: (Channel) -> Unit) {
                 it,
                 color = MaterialTheme.colorScheme.error,
                 style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
             )
         }
 
-        if (shown.isEmpty()) {
-            Column(
+        // ---- 列表 ----
+        when {
+            shown.isEmpty() && loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
+            }
+            shown.isEmpty() -> Column(
                 modifier = Modifier.fillMaxSize().padding(32.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
@@ -162,26 +198,43 @@ fun MainScreen(vm: AppViewModel, onPlayChannel: (Channel) -> Unit) {
                     color = MaterialTheme.colorScheme.outline,
                 )
             }
-        }
-
-        LazyColumn(
-            state = rememberLazyListState(),
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = WindowInsets.navigationBars.asPaddingValues(),
-        ) {
-            items(shown, key = { it.uuid }) { ch ->
-                ChannelRow(
-                    channel = ch,
-                    now = nowMap[ch.uuid]?.name,
-                    isCurrent = current?.uuid == ch.uuid,
-                    onClick = {
-                        vm.playQueue.value = shown
-                        onPlayChannel(ch)
-                    },
-                    onToggleFavorite = { vm.toggleFavorite(ch) },
-                )
+            else -> LazyColumn(
+                state = rememberLazyListState(),
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 16.dp),
+            ) {
+                items(shown, key = { it.uuid }) { ch ->
+                    ChannelRow(
+                        channel = ch,
+                        now = nowMap[ch.uuid]?.name,
+                        isCurrent = current?.uuid == ch.uuid,
+                        onClick = {
+                            vm.playQueue.value = shown
+                            onPlayChannel(ch)
+                        },
+                        onToggleFavorite = { vm.toggleFavorite(ch) },
+                    )
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun CategoryPill(label: String, selected: Boolean, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(50),
+        color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+        border = if (selected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.labelLarge,
+            color = if (selected) MaterialTheme.colorScheme.onPrimary
+            else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp),
+        )
     }
 }
 
@@ -194,16 +247,21 @@ private fun ChannelRow(
     onToggleFavorite: () -> Unit,
 ) {
     Surface(
-        color = if (isCurrent) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+        color = if (isCurrent) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
         else MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(12.dp),
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 3.dp),
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(
+            1.dp,
+            if (isCurrent) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+        ),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .clickable(onClick = onClick)
-                .padding(horizontal = 10.dp, vertical = 10.dp),
+                .padding(start = 10.dp, end = 2.dp, top = 10.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
@@ -212,8 +270,8 @@ private fun ChannelRow(
                     .size(42.dp)
                     .background(
                         if (isCurrent) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.surfaceVariant,
-                        RoundedCornerShape(10.dp),
+                        else MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                        RoundedCornerShape(11.dp),
                     ),
             ) {
                 Text(
@@ -225,21 +283,21 @@ private fun ChannelRow(
                 )
             }
             Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
+            Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (isCurrent) {
                         Icon(
                             Icons.Filled.PlayArrow,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(16.dp),
+                            modifier = Modifier.size(15.dp),
                         )
                         Spacer(Modifier.width(2.dp))
                     }
                     Text(
                         channel.name,
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.SemiBold,
+                        fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -249,6 +307,7 @@ private fun ChannelRow(
                     }
                 }
                 if (now != null) {
+                    Spacer(Modifier.height(2.dp))
                     Text(
                         "正在播 · $now",
                         style = MaterialTheme.typography.bodySmall,
@@ -262,7 +321,7 @@ private fun ChannelRow(
                 Icon(
                     if (channel.favorite) Icons.Filled.Star else Icons.Outlined.StarBorder,
                     contentDescription = "收藏",
-                    tint = if (channel.favorite) MaterialTheme.colorScheme.primary
+                    tint = if (channel.favorite) Color(0xFFFFB300)
                     else MaterialTheme.colorScheme.outline,
                 )
             }
@@ -273,14 +332,14 @@ private fun ChannelRow(
 @Composable
 private fun QualityTag(text: String) {
     Surface(
-        color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.2f),
-        shape = RoundedCornerShape(4.dp),
+        color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.18f),
+        shape = RoundedCornerShape(5.dp),
     ) {
         Text(
             text,
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.tertiary,
-            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
         )
     }
 }

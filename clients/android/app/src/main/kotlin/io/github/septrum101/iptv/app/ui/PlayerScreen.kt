@@ -274,25 +274,28 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit) {
                     }
                 }
 
-                // 长按 2 倍速指示
+                // 长按 2 倍速指示（置顶，不遮挡画面主体）
                 if (speedActive) {
                     Surface(
-                        color = Color(0xCC000000),
-                        shape = RoundedCornerShape(20.dp),
-                        modifier = Modifier.align(Alignment.Center),
+                        color = Color(0xB3000000),
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .statusBarsPadding()
+                            .padding(top = 10.dp),
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
                         ) {
                             Icon(
                                 Icons.Filled.FastForward,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp),
+                                modifier = Modifier.size(14.dp),
                             )
-                            Spacer(Modifier.width(6.dp))
-                            Text("2倍速中", color = Color.White, style = MaterialTheme.typography.titleSmall)
+                            Spacer(Modifier.width(5.dp))
+                            Text("2倍速中", color = Color.White, style = MaterialTheme.typography.labelMedium)
                         }
                     }
                 }
