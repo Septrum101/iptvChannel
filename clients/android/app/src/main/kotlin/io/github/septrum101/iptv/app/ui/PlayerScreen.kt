@@ -1076,8 +1076,8 @@ private fun EpgContent(
                 }
             }
 
-            // ---- 右：日期窄列（仅短标签）----
-            LazyColumn(modifier = Modifier.width(84.dp).fillMaxHeight()) {
+            // ---- 右：日期窄列（仅短标签；固定 9 项不满屏，禁用拖动避免多余滚动）----
+            LazyColumn(modifier = Modifier.width(84.dp).fillMaxHeight(), userScrollEnabled = false) {
                 items(dates, key = { it.second }) { (label, date, _) ->
                     val active = date == sel
                     Row(
