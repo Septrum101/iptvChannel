@@ -832,9 +832,9 @@ private fun ChannelPanel(
         Row(modifier = Modifier.weight(1f)) {
             // ---- 左：分类窄列（常驻）----
             // 分类列固定顺序：全部 → 央视 → 4K → 卫视 → 本地 → 其他（未知的排后面）
-            val grouped = remember(channels) {
+            val byCat = remember(channels) { channels.groupBy { it.category.ifBlank { "其他" } } }
+            val grouped = remember(byCat) {
                 val order = listOf("央视", "4K", "卫视", "本地", "其他")
-                val byCat = channels.groupBy { it.category.ifBlank { "其他" } }
                 order.filter { byCat.containsKey(it) }.map { it to byCat[it]!! } +
                     byCat.filterKeys { it !in order }.map { it.key to it.value }
             }
@@ -845,10 +845,22 @@ private fun ChannelPanel(
                 shown.sortedBy { it.num.toIntOrNull() ?: Int.MAX_VALUE }
             }
 
-            // 仅面板打开瞬间定位到当前播放的频道；换台/切分类不跳动
+            // 面板打开瞬间定位到当前播放的频道；若当前分类不含该频道，
+            // 自动切到它所属的分类（未知分类兜底回"全部"）再定位。
             LaunchedEffect(panelOpen) {
                 if (panelOpen) {
-                    val idx = sorted.indexOfFirst { it.uuid == current?.uuid }
+                    val cur = current ?: return@LaunchedEffect
+                    val cat = cur.category.ifBlank { "其他" }
+                    val listNow = catSelected?.let { byCat[it] } ?: channels
+                    if (listNow.none { it.uuid == cur.uuid }) {
+                        // 切到所属分类；不在已知分类里则回"全部"（永远包含）
+                        catSelected = byCat.keys.firstOrNull { it == cat }
+                        kotlinx.coroutines.delay(50) // 等 catSelected 重组生效
+                    }
+                    // 滚动目标现场计算，不依赖 remember(sorted) 的重组时序
+                    val target = (catSelected?.let { byCat[it] } ?: channels)
+                        .sortedBy { it.num.toIntOrNull() ?: Int.MAX_VALUE }
+                    val idx = target.indexOfFirst { it.uuid == cur.uuid }
                     if (idx > 0) channelListState.scrollToItem(idx)
                 }
             }
