@@ -930,13 +930,27 @@ private fun ChannelPanel(
                             alpha = lvlAnim
                         },
                 ) {
-                    // 常驻组合（保住滚动位置/选中日期），未展开时被 Box 裁剪在可视区外
-                    EpgContent(
-                        vm = vm,
-                        epgPrograms = epgPrograms,
-                        onPlayCatchup = onPlayCatchup,
-                        modifier = Modifier.fillMaxSize().graphicsLayer { alpha = lvlAnim },
-                    )
+                    // 常驻组合（保住滚动位置/选中日期），未展开时整体透明
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { alpha = lvlAnim },
+                    ) {
+                        EpgContent(
+                            vm = vm,
+                            epgPrograms = epgPrograms,
+                            onPlayCatchup = onPlayCatchup,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        // 未展开（或动画中）时用透明遮罩吞掉点击，防止误触不可见的节目项
+                        if (lvlAnim < 0.99f) {
+                            androidx.compose.foundation.layout.Spacer(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .pointerInput(Unit) { detectTapGestures { } },
+                            )
+                        }
+                    }
                 }
             }
         }
