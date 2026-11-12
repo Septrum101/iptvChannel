@@ -359,6 +359,35 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .pointerInput(uiLocked) {
+                        // 左半屏上下滑=亮度，右半屏=音量；锁定时禁用
+                        var dragSide: Int? = null // 0=亮度 1=音量
+                        detectVerticalDragGestures(
+                            onDragStart = { offset ->
+                                dragSide = if (!uiLocked) {
+                                    syncBrightnessOnce()
+                                    if (offset.x < size.width / 2f) 0 else 1
+                                } else null
+                            },
+                            onDragEnd = { dragSide = null; gestureIndicator = null },
+                            onDragCancel = { dragSide = null; gestureIndicator = null },
+                            onVerticalDrag = { _, dragAmount ->
+                                val side = dragSide ?: return@detectVerticalDragGestures
+                                val delta = -dragAmount / size.height // 上滑为正
+                                if (side == 0) {
+                                    brightness = (brightness + delta * 1.5f).coerceIn(0.05f, 1f)
+                                    (context as? Activity)?.window?.let { w ->
+                                        w.attributes = w.attributes.also { it.screenBrightness = brightness }
+                                    }
+                                    gestureIndicator = "亮度" to brightness
+                                } else {
+                                    volume = (volume + delta * maxVolume * 1.5f).coerceIn(0f, maxVolume.toFloat())
+                                    audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, volume.toInt(), 0)
+                                    gestureIndicator = "音量" to volume / maxVolume
+                                }
+                            },
+                        )
+                    }
                     .pointerInput(isLive, url, uiLocked) {
                         var tapX = Float.NaN
                         detectTapGestures(
