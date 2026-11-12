@@ -928,6 +928,7 @@ private fun ChannelPanel(
     onPlayCatchup: (String) -> Unit,
 ) {
     val current by vm.currentChannel
+    val ctx = androidx.compose.ui.platform.LocalContext.current
     val channelListState = rememberLazyListState()
 
     Column(
@@ -1026,7 +1027,14 @@ private fun ChannelPanel(
                                             vm.play(ch)
                                             onPlayChannel()
                                         },
-                                        onLongClick = { vm.toggleFavorite(ch) }, // 长按收藏/取消
+                                        onLongClick = {
+                                            vm.toggleFavorite(ch)
+                                            android.widget.Toast.makeText(
+                                                ctx,
+                                                if (ch.favorite) "已取消收藏 · ${ch.name}" else "已收藏 · ${ch.name}",
+                                                android.widget.Toast.LENGTH_SHORT,
+                                            ).show()
+                                        },
                                     )
                                     .padding(horizontal = 8.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
