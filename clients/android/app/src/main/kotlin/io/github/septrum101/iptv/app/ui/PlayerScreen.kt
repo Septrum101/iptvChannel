@@ -959,6 +959,15 @@ private fun EpgContent(
     val current by vm.currentChannel
     val fmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
 
+    // 分钟级时钟：驱动"正在播"行的实时高亮迁移
+    var nowSec by remember { mutableStateOf(System.currentTimeMillis() / 1000) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            kotlinx.coroutines.delay(30_000)
+            nowSec = System.currentTimeMillis() / 1000
+        }
+    }
+
     Row(modifier = modifier) {
         // 双栏级联 —— 左侧当日节目（默认今天并定位正在播），右侧窄日期列；
         // 切换日期时节目列表从日期列左边缘继续向左推出
@@ -1053,15 +1062,19 @@ private fun EpgContent(
                         }
                         items(epgPrograms, key = { "${it.start}-${it.name}" }) { p ->
                             val catchup = p.catchupUrl
+                            val playing = p.start <= nowSec && nowSec < p.end
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (playing) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f) else Color.Transparent)
                                     .clickable(enabled = catchup != null) { catchup?.let(onPlayCatchup) }
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    .padding(horizontal = 8.dp, vertical = 8.dp),
                             ) {
                                 Text(
                                     fmt.format(Date(p.start * 1000)),
-                                    color = if (catchup != null) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.6f),
+                                    color = if (playing || catchup != null) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.6f),
                                     style = MaterialTheme.typography.labelMedium,
                                     modifier = Modifier.width(42.dp),
                                 )
