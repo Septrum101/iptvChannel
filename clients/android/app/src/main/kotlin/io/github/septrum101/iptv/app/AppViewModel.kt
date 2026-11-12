@@ -22,6 +22,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val repo = IptvRepository()
 
     val settings = mutableStateOf(Settings("", ""))
+    /** 配置是否已从磁盘加载完成（避免已配置用户看到登录页闪现）。 */
+    val ready = mutableStateOf(false)
+
+    /** 上次观看的频道（启动直进播放器用）。 */
+    val bootChannel = mutableStateOf<String?>(null)
 
     private val _channels = MutableStateFlow<List<Channel>>(emptyList())
     val channels: StateFlow<List<Channel>> = _channels
@@ -53,9 +58,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Restore persisted credentials, configure the repo, preload channels. */
     fun bootstrap() {
         viewModelScope.launch {
-            store.flow.collect { s ->
-                settings.value = s
-                if (s.configured) repo.configure(s.serverUrl, s.token)
+            val s = store.current()
+            settings.value = s
+            bootChannel.value = store.lastChannel()
+            ready.value = true
+            if (s.configured) repo.configure(s.serverUrl, s.token)
+            store.flow.collect { st ->
+                settings.value = st
+                if (st.configured) repo.configure(st.serverUrl, st.token)
             }
         }
         viewModelScope.launch {
@@ -65,6 +75,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 refreshAll()
             }
         }
+    }
+
+    /** 保存连接配置（服务器/令牌）；flow 会自动回推 settings，repo 随之重配。 */
+    fun saveConnection(serverUrl: String, token: String) {
+        viewModelScope.launch { store.save(serverUrl, token) }
+    }
+
+    /** 保存播放器显示开关（时钟/电量）。 */
+    fun saveDisplay(showClock: Boolean, showBattery: Boolean) {
+        viewModelScope.launch { store.saveDisplay(showClock, showBattery) }
     }
 
     fun testConnection(serverUrl: String, token: String, onResult: (Result<StatusResp>) -> Unit) {
@@ -107,6 +127,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun play(channel: Channel) {
         currentChannel.value = channel
         playUrl.value = null
+        viewModelScope.launch { store.saveLastChannel(channel.uuid) }
         viewModelScope.launch {
             repo.playUrl(channel.uuid)
                 .onSuccess { (_, url) ->

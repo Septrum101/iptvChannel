@@ -1,17 +1,32 @@
 package io.github.septrum101.iptv.app.ui
 
 import android.app.Activity
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ActivityInfo
+import android.os.BatteryManager
+import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -19,6 +34,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -29,8 +45,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.FastForward
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.BatteryFull
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.Button
@@ -40,7 +61,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
@@ -49,20 +73,32 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.media3.common.PlaybackException
@@ -101,13 +137,82 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit) {
         onDispose { activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
     }
 
+    // 真全屏：沉浸模式隐藏状态栏/导航栏，刘海屏内容延伸到刘海
+    val view = LocalView.current
+    DisposableEffect(view) {
+        val window = (view.context as? Activity)?.window
+        val controller = window?.let { WindowCompat.getInsetsController(it, view) }
+        controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller?.hide(WindowInsetsCompat.Type.systemBars())
+        if (window != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode =
+                    android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+        onDispose { controller?.show(WindowInsetsCompat.Type.systemBars()) }
+    }
+
+    // 24h 时钟（每 20 秒刷新）
+    var clockText by remember { mutableStateOf(SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())) }
+    LaunchedEffect(Unit) {
+        val fmt = SimpleDateFormat("HH:mm", Locale.getDefault())
+        while (true) {
+            clockText = fmt.format(Date())
+            delay(20_000)
+        }
+    }
+
+    // 电量
+    var batteryPct by remember { mutableIntStateOf(-1) }
+    DisposableEffect(context) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context, intent: Intent) {
+                val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+                val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
+                if (level >= 0 && scale > 0) batteryPct = level * 100 / scale
+            }
+        }
+        val filter = IntentFilter(Intent.ACTION_BATTERY_CHANGED)
+        batteryPct = runCatching {
+            val sticky = context.registerReceiver(receiver, filter)
+            val level = sticky?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+            val scale = sticky?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
+            if (level >= 0 && scale > 0) level * 100 / scale else -1
+        }.getOrDefault(-1)
+        onDispose { runCatching { context.unregisterReceiver(receiver) } }
+    }
+
+    // 界面锁：锁定后隐藏控制层；点击屏幕短暂显示解锁按钮
+    var uiLocked by remember { mutableStateOf(false) }
+    var lockHintVisible by remember { mutableStateOf(false) }
+    LaunchedEffect(lockHintVisible, uiLocked) {
+        if (lockHintVisible && uiLocked) {
+            delay(3_000)
+            lockHintVisible = false
+        }
+    }
+    var showSettings by remember { mutableStateOf(false) }
+    val showClock = vm.settings.value.showClock
+    val showBattery = vm.settings.value.showBattery
+
+    // 电视配对码：生成后大字展示并倒计时
+    var tvCode by remember { mutableStateOf<String?>(null) }
+    var tvCodeLeft by remember { mutableIntStateOf(0) }
+    var tvCodeErr by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(tvCode) {
+        while (tvCodeLeft > 0) {
+            delay(1_000)
+            tvCodeLeft -= 1
+            if (tvCodeLeft <= 0) tvCode = null
+        }
+    }
     val url by vm.playUrl
     val channel by vm.currentChannel
     val epg by vm.epg.collectAsState()
     val channels by vm.channels.collectAsState()
     val nowMap by vm.nowMap.collectAsState()
     val isLive by vm.isLive
-    val epgDate by vm.epgDate
 
     var player by remember { mutableStateOf<ExoPlayer?>(null) }
     var controlsVisible by remember { mutableStateOf(true) }
@@ -125,10 +230,10 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit) {
         if (ch != null && vm.currentChannel.value?.uuid != uuid) {
             vm.play(ch)
         }
-        vm.loadEpg(uuid, vm.epgDate.value)
+        vm.loadEpg(uuid, null)
     }
     LaunchedEffect(channel?.uuid) {
-        channel?.let { vm.loadEpg(it.uuid, vm.epgDate.value) }
+        channel?.let { vm.loadEpg(it.uuid, null) }
     }
 
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { player?.pause() }
@@ -181,9 +286,9 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit) {
         holdHandled = false
     }
 
-    // 控制层 4 秒自动隐藏
-    LaunchedEffect(controlsVisible, playerError, buffering, panelOpen) {
-        if (controlsVisible && playerError == null && !buffering && !panelOpen) {
+    // 控制层 4 秒自动隐藏（锁定时也隐藏）
+    LaunchedEffect(controlsVisible, playerError, buffering, panelOpen, uiLocked) {
+        if (controlsVisible && playerError == null && !buffering && !panelOpen && !uiLocked) {
             delay(4000)
             controlsVisible = false
         }
@@ -191,6 +296,8 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit) {
 
     BackHandler {
         when {
+            uiLocked -> uiLocked = false
+            panelOpen && panelTab == 1 -> panelTab = 0 // 节目单退回频道列表
             panelOpen -> panelOpen = false
             !isLive -> vm.backToLive()
             else -> onExit()
@@ -204,23 +311,37 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit) {
     }
 
     Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
-        Row(modifier = Modifier.fillMaxSize()) {
-            // ---- 播放区域 ----
-            // 点击：切换控制层；回看时长按：2 倍速，松开恢复。
+        Box(modifier = Modifier.fillMaxSize()) {
+            // ---- 播放区域（满屏，面板浮于其上）----
+            // 点击任意空白处：弹出侧栏菜单（含控制层）；菜单已开则点空白收起。
+            // 锁定时忽略。回看时长按：2 倍速，松开恢复。
             Box(
                 modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .pointerInput(isLive, url) {
+                    .fillMaxSize()
+                    .pointerInput(isLive, url, uiLocked) {
+                        var tapX = Float.NaN
                         detectTapGestures(
                             onTap = {
                                 if (holdHandled) {
                                     holdHandled = false
                                     return@detectTapGestures
                                 }
-                                controlsVisible = !controlsVisible
+                                if (uiLocked) {
+                                    lockHintVisible = true // 点击仅短暂亮出解锁按钮
+                                    return@detectTapGestures
+                                }
+                                if (panelOpen) {
+                                    // 浮层模式：面板外的点击一律收起（面板自身区域不会传到此处）
+                                    panelOpen = false
+                                    controlsVisible = false
+                                } else {
+                                    // 打开面板，停留在上次退出的层级（频道列表/节目单）
+                                    panelOpen = true
+                                    controlsVisible = true
+                                }
                             },
-                            onPress = {
+                            onPress = { offset ->
+                                tapX = offset.x
                                 val speedJob = gestureScope.launch {
                                     delay(400)
                                     if (!isLive) {
@@ -267,10 +388,19 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit) {
                     },
                 )
 
-                // 缓冲中
+                // 缓冲中：频道名 + 加载动画，避免纯黑屏
                 if (buffering && playerError == null && url != null) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = Color.White)
+                    Box(
+                        Modifier.fillMaxSize().background(Color(0x66000000)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            CircularProgressIndicator(color = Color.White, modifier = Modifier.size(42.dp))
+                            Spacer(Modifier.height(14.dp))
+                            Text(channel?.name ?: "", color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            Spacer(Modifier.height(4.dp))
+                            Text("正在缓冲…", color = Color.White.copy(alpha = 0.6f), style = MaterialTheme.typography.bodySmall)
+                        }
                     }
                 }
 
@@ -334,9 +464,9 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit) {
                     }
                 }
 
-                // ---- 顶部叠加层 ----
+                // ---- 顶部叠加层（锁定时隐藏）----
                 FadeOverlay(
-                    visible = controlsVisible,
+                    visible = controlsVisible && !uiLocked,
                     modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth(),
                 ) {
                     Row(
@@ -386,12 +516,243 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit) {
                                 )
                             }
                         }
+                        Spacer(Modifier.weight(1f))
                     }
                 }
 
-                // ---- 底部叠加层 ----
+                // 右上角常驻：单色电量（可关）+ 24h 时钟（可关）
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .statusBarsPadding()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                ) {
+                    if (showBattery && batteryPct >= 0) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Filled.BatteryFull, null, tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(2.dp))
+                            Text("$batteryPct%", color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.labelMedium)
+                        }
+                        Spacer(Modifier.width(10.dp))
+                    }
+                    if (showClock) {
+                        Text(clockText, color = Color.White.copy(alpha = 0.9f), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
+                    }
+                }
+
+                // 右下角：设置 + 锁定，仅在频道菜单打开时显示
                 FadeOverlay(
-                    visible = controlsVisible,
+                    visible = panelOpen && panelTab == 0 && !uiLocked,
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 16.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Surface(
+                            onClick = { showSettings = true },
+                            color = Color(0x66000000),
+                            shape = RoundedCornerShape(50),
+                        ) {
+                            Icon(Icons.Filled.Settings, "设置", tint = Color.White, modifier = Modifier.padding(8.dp).size(18.dp))
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Surface(
+                            onClick = {
+                                uiLocked = true
+                                controlsVisible = false
+                                panelOpen = false
+                            },
+                            color = Color(0x66000000),
+                            shape = RoundedCornerShape(50),
+                        ) {
+                            // 图标即状态：未锁定显示开锁图标
+                            Icon(Icons.Filled.LockOpen, "未锁定，点击锁定", tint = Color.White, modifier = Modifier.padding(8.dp).size(18.dp))
+                        }
+                    }
+                }
+
+                // 锁定时：点击屏幕短暂亮出解锁按钮（3 秒后自动隐藏）
+                FadeOverlay(
+                    visible = uiLocked && lockHintVisible,
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 16.dp),
+                ) {
+                    Surface(
+                        onClick = {
+                            uiLocked = false
+                            lockHintVisible = false
+                            controlsVisible = true
+                        },
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
+                        shape = RoundedCornerShape(50),
+                    ) {
+                        Icon(Icons.Filled.Lock, "已锁定，点击解锁", tint = Color.White, modifier = Modifier.padding(8.dp).size(18.dp))
+                    }
+                }
+
+                // 设置弹窗：深色卡片式，连接 / 显示 分组
+                if (showSettings) {
+                    var serverInput by remember { mutableStateOf(vm.settings.value.serverUrl) }
+                    var tokenInput by remember { mutableStateOf(vm.settings.value.token) }
+                    var tokenVisible by remember { mutableStateOf(false) }
+                    var clockToggle by remember { mutableStateOf(showClock) }
+                    var batteryToggle by remember { mutableStateOf(showBattery) }
+                    // 文本改动防抖 800ms 自动保存（开关即时保存）
+                    LaunchedEffect(serverInput, tokenInput) {
+                        kotlinx.coroutines.delay(800)
+                        val cur = vm.settings.value
+                        if (serverInput.isNotBlank() && tokenInput.isNotBlank() &&
+                            (serverInput.trim() != cur.serverUrl || tokenInput.trim() != cur.token)
+                        ) {
+                            vm.saveConnection(serverInput, tokenInput)
+                        }
+                    }
+                    androidx.compose.ui.window.Dialog(onDismissRequest = { showSettings = false }) {
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = Color(0xF21C1C24),
+                            modifier = Modifier.width(380.dp).imePadding(),
+                        ) {
+                            Column(
+                                Modifier
+                                    .verticalScroll(androidx.compose.foundation.rememberScrollState())
+                                    .padding(horizontal = 22.dp, vertical = 16.dp),
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Filled.Settings, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("设置", color = Color.White, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                                    androidx.compose.material3.IconButton(onClick = { showSettings = false }) {
+                                        Icon(Icons.Filled.Close, "关闭", tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                                Spacer(Modifier.height(10.dp))
+
+                                Text("连接", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Medium)
+                                Spacer(Modifier.height(8.dp))
+                                val fieldColors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                                    focusedTextColor = Color.White,
+                                    unfocusedTextColor = Color.White,
+                                    cursorColor = MaterialTheme.colorScheme.primary,
+                                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                                    unfocusedBorderColor = Color.White.copy(alpha = 0.25f),
+                                    focusedLabelColor = MaterialTheme.colorScheme.primary,
+                                    unfocusedLabelColor = Color.White.copy(alpha = 0.55f),
+                                    focusedContainerColor = Color.Transparent,
+                                    unfocusedContainerColor = Color.Transparent,
+                                )
+                                OutlinedTextField(
+                                    value = serverInput,
+                                    onValueChange = { serverInput = it },
+                                    label = { Text("服务器地址", style = MaterialTheme.typography.bodySmall) },
+                                    placeholder = { Text("http://10.0.0.249:8888", color = Color.White.copy(alpha = 0.3f), style = MaterialTheme.typography.bodySmall) },
+                                    singleLine = true,
+                                    textStyle = MaterialTheme.typography.bodySmall,
+                                    colors = fieldColors,
+                                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                OutlinedTextField(
+                                    value = tokenInput,
+                                    onValueChange = { tokenInput = it },
+                                    label = { Text("设备令牌", style = MaterialTheme.typography.bodySmall) },
+                                    placeholder = { Text("iptv-…", color = Color.White.copy(alpha = 0.3f), style = MaterialTheme.typography.bodySmall) },
+                                    singleLine = true,
+                                    textStyle = MaterialTheme.typography.bodySmall,
+                                    visualTransformation = if (tokenVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                                    trailingIcon = {
+                                        androidx.compose.material3.IconButton(onClick = { tokenVisible = !tokenVisible }) {
+                                            Icon(
+                                                if (tokenVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                                if (tokenVisible) "隐藏令牌" else "显示令牌",
+                                                tint = Color.White.copy(alpha = 0.7f),
+                                                modifier = Modifier.size(15.dp),
+                                            )
+                                        }
+                                    },
+                                    colors = fieldColors,
+                                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                                )
+                                Spacer(Modifier.height(14.dp))
+
+                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                                    Text("电视", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Medium)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        "在电视端登录页输入配对码即可登录",
+                                        color = Color.White.copy(alpha = 0.5f),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    androidx.compose.material3.OutlinedButton(onClick = {
+                                        android.util.Log.d("TVPair", "generate clicked")
+                                        gestureScope.launch {
+                                            vm.repo.tvCode()
+                                                .onSuccess {
+                                                    android.util.Log.d("TVPair", "ok code=${it.code}")
+                                                    tvCodeErr = null
+                                                    tvCode = it.code
+                                                    tvCodeLeft = it.expiresInSeconds
+                                                }
+                                                .onFailure {
+                                                    android.util.Log.e("TVPair", "failed", it)
+                                                    tvCodeErr = it.message ?: it.toString()
+                                                }
+                                        }
+                                    }) {
+                                        Text("生成配对码", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                    tvCodeErr?.let {
+                                        Text("生成失败：$it", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                                if (tvCode != null) {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                                    ) {
+                                        Text(
+                                            tvCode!!.chunked(3).joinToString(" "),
+                                            color = MaterialTheme.colorScheme.primary,
+                                            style = MaterialTheme.typography.headlineMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            letterSpacing = 8.sp,
+                                        )
+                                        Text(
+                                            "%d 秒内有效 · 一次性使用".format(tvCodeLeft),
+                                            color = Color.White.copy(alpha = 0.5f),
+                                            style = MaterialTheme.typography.labelSmall,
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.height(14.dp))
+
+                                Text("显示", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Medium)
+                                Spacer(Modifier.height(4.dp))
+                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                                    Icon(Icons.Filled.Schedule, null, tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(14.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("24 小时时间", color = Color.White, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                                    Switch(checked = clockToggle, onCheckedChange = {
+                                        clockToggle = it
+                                        vm.saveDisplay(it, batteryToggle)
+                                    }, modifier = Modifier.scale(0.75f))
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                                    Icon(Icons.Filled.BatteryFull, null, tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(14.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("电量", color = Color.White, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                                    Switch(checked = batteryToggle, onCheckedChange = {
+                                        batteryToggle = it
+                                        vm.saveDisplay(clockToggle, it)
+                                    }, modifier = Modifier.scale(0.75f))
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // ---- 底部叠加层（锁定时隐藏）----
+                FadeOverlay(
+                    visible = controlsVisible && !uiLocked,
                     modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
                 ) {
                     Column(
@@ -406,17 +767,6 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit) {
                             )
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = { vm.playNeighbor(-1) }) {
-                                Icon(Icons.Filled.KeyboardArrowUp, "上一个频道", tint = Color.White)
-                            }
-                            Text(
-                                "换台",
-                                color = Color.White.copy(alpha = 0.7f),
-                                style = MaterialTheme.typography.labelMedium,
-                            )
-                            IconButton(onClick = { vm.playNeighbor(1) }) {
-                                Icon(Icons.Filled.KeyboardArrowDown, "下一个频道", tint = Color.White)
-                            }
                             Spacer(Modifier.weight(1f))
                             if (!isLive) {
                                 Surface(onClick = { vm.backToLive() }, color = Color.White.copy(alpha = 0.15f), shape = RoundedCornerShape(16.dp)) {
@@ -424,30 +774,38 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit) {
                                 }
                                 Spacer(Modifier.width(10.dp))
                             }
-                            Surface(onClick = { panelTab = 1; panelOpen = true }, color = Color.White.copy(alpha = 0.15f), shape = RoundedCornerShape(16.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
-                                    Icon(Icons.Filled.Schedule, null, tint = Color.White, modifier = Modifier.size(14.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("节目单", color = Color.White, style = MaterialTheme.typography.labelMedium)
-                                }
-                            }
+                            // 锁屏：锁定后隐藏所有控制层，点击不再唤出
                         }
                     }
                 }
             }
 
-            // ---- 侧栏：频道 / 节目单 ----
-            if (panelOpen) {
-                SidePanel(
+            // ---- 左侧：频道面板（唯一面板；常驻组合滑出动画，保留浏览状态）----
+            // 节目单是"播放中"频道的下一级：panelTab 0=频道列表 1=节目单
+            val slideOut by androidx.compose.animation.core.animateFloatAsState(
+                targetValue = if (panelOpen) 0f else 1f,
+                animationSpec = androidx.compose.animation.core.tween(220),
+                label = "panelSlide",
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .fillMaxHeight()
+                    .padding(start = 44.dp) // 内缩避开系统边缘控件
+                    .graphicsLayer {
+                        // 滑出后移到屏幕左外，点击不会再落在面板上
+                        translationX = -(size.width + 100f) * slideOut
+                        alpha = 1f - slideOut
+                    },
+            ) {
+                ChannelPanel(
                     vm = vm,
                     channels = channels,
+                    level = panelTab,
+                    onLevelChange = { panelTab = it },
                     epgPrograms = epg?.programs ?: emptyList(),
-                    epgDate = epgDate,
-                    panelTab = panelTab,
-                    onTabChange = { panelTab = it },
-                    onPlayChannel = { /* vm.play 已切换，保持侧栏打开便于连续换台 */ },
+                    onPlayChannel = { /* vm.play 已切换，保持面板打开便于连续换台 */ },
                     onPlayCatchup = { vm.playCatchup(it); panelOpen = false; controlsVisible = true },
-                    onClose = { panelOpen = false },
                 )
             }
         }
@@ -455,137 +813,283 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit) {
 }
 
 @Composable
-private fun SidePanel(
+private fun ChannelPanel(
     vm: AppViewModel,
     channels: List<Channel>,
+    level: Int,
+    onLevelChange: (Int) -> Unit,
     epgPrograms: List<io.github.septrum101.iptv.core.Program>,
-    epgDate: String?,
-    panelTab: Int,
-    onTabChange: (Int) -> Unit,
     onPlayChannel: () -> Unit,
     onPlayCatchup: (String) -> Unit,
-    onClose: () -> Unit,
 ) {
     val current by vm.currentChannel
-    val fmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
+    val channelListState = rememberLazyListState()
 
     Column(
         modifier = Modifier
-            .width(330.dp)
+            .width(590.dp)
             .fillMaxHeight()
             .background(Color(0xF2101014))
             .statusBarsPadding(),
     ) {
-        TabRow(selectedTabIndex = panelTab, containerColor = Color.Transparent) {
-            Tab(selected = panelTab == 0, onClick = { onTabChange(0) }, text = { Text("频道", color = Color.White) })
-            Tab(selected = panelTab == 1, onClick = { onTabChange(1) }, text = { Text("节目单", color = Color.White) })
-        }
+        Row(modifier = Modifier.weight(1f)) {
+            // ---- 左：分类窄列（常驻）----
+            val grouped = remember(channels) {
+                channels.groupBy(Channel::category)
+                    .map { (cat, list) -> (cat.ifBlank { "其他" }) to list }
+            }
+            val cats = remember(grouped) { listOf("全部" to channels) + grouped }
+            var catSelected by remember { mutableStateOf<String?>(null) } // null = 全部
+            val shown = cats.firstOrNull { it.first == (catSelected ?: "全部") }?.second ?: channels
+            val sorted = remember(shown) {
+                shown.sortedBy { it.num.toIntOrNull() ?: Int.MAX_VALUE }
+            }
 
-        when (panelTab) {
-            0 -> LazyColumn(state = rememberLazyListState()) {
-                items(channels, key = { it.uuid }) { ch ->
-                    val isCur = current?.uuid == ch.uuid
+            LazyColumn(modifier = Modifier.width(56.dp).fillMaxHeight()) {
+                items(cats, key = { it.first }) { (cat, _) ->
+                    val active = cat == (catSelected ?: "全部")
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(if (isCur) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f) else Color.Transparent)
-                            .clickable {
-                                vm.play(ch)
-                                onPlayChannel()
-                            }
-                            .padding(horizontal = 14.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                            .background(if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.22f) else Color.Transparent)
+                            .clickable { catSelected = if (cat == "全部") null else cat }
+                            .padding(vertical = 12.dp),
+                        horizontalArrangement = Arrangement.Center,
                     ) {
                         Text(
-                            ch.num.ifBlank { "—" },
-                            color = MaterialTheme.colorScheme.primary,
-                            style = MaterialTheme.typography.labelMedium,
-                            modifier = Modifier.width(36.dp),
+                            cat,
+                            color = if (active) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.75f),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                            maxLines = 1,
                         )
-                        Column(Modifier.weight(1f)) {
-                            Text(ch.name, color = Color.White, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            vm.nowMap.value[ch.uuid]?.let {
-                                Text("正在播 · ${it.name}", color = Color.White.copy(alpha = 0.5f), style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                        if (isCur) {
-                            Text("播放中", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall)
-                        }
                     }
                 }
             }
 
-            1 -> Column {
-                // 日期切换：前天/昨天/今天/明天
-                val dates = remember {
-                    val cal = Calendar.getInstance()
-                    val fmtFull = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
-                    (-2..1).map { offset ->
-                        val c = cal.clone() as Calendar
-                        c.add(Calendar.DAY_OF_MONTH, offset)
-                        val label = when (offset) {
-                            0 -> "今天"
-                            -1 -> "昨天"
-                            -2 -> "前天"
-                            else -> "明天"
+            // ---- 右：频道列表 ⇄ 节目单（当前频道的下一级）----
+            // 二级：频道列表（常驻窄列，与分类列同级级联）
+            val lvlAnim by androidx.compose.animation.core.animateFloatAsState(
+                targetValue = if (level == 1) 1f else 0f,
+                animationSpec = androidx.compose.animation.core.tween(220),
+                label = "levelSlide",
+            )
+            run {
+                    // ---- 二级：频道列表（按频道号排序，常驻）----
+                    LazyColumn(state = channelListState, modifier = Modifier.width(170.dp).fillMaxHeight()) {
+                        items(sorted, key = { it.uuid }) { ch ->
+                            val isCur = current?.uuid == ch.uuid
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(if (isCur) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f) else Color.Transparent)
+                                    .clickable {
+                                        if (isCur) {
+                                            onLevelChange(1) // 点"播放中"频道进入它的节目单
+                                        } else {
+                                            vm.play(ch)
+                                            onPlayChannel()
+                                        }
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    ch.num.ifBlank { "—" },
+                                    color = MaterialTheme.colorScheme.primary,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    modifier = Modifier.width(36.dp),
+                                )
+                                Text(
+                                    ch.name,
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Text(
+                                    if (isCur) "节目单 ›" else "",
+                                    color = MaterialTheme.colorScheme.primary,
+                                    style = MaterialTheme.typography.labelSmall,
+                                )
+                            }
                         }
-                        label to fmtFull.format(c.time)
                     }
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                // 三级：当前频道节目单——从频道列表右缘推出（与 分类→频道 同款级联）
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clipToBounds()
+                        .graphicsLayer {
+                            translationX = size.width * (1f - lvlAnim)
+                            alpha = lvlAnim
+                        },
                 ) {
-                    dates.forEach { (label, date) ->
-                        FilterChip(
-                            selected = (epgDate ?: dates.firstOrNull { it.first == "今天" }?.second) == date,
-                            onClick = { current?.let { vm.loadEpg(it.uuid, date) } },
-                            label = { Text(label) },
+                    // 节目单未展开时移出可视区，不参与点击
+                    if (level == 1 || lvlAnim > 0.02f) {
+                        EpgContent(
+                            vm = vm,
+                            epgPrograms = epgPrograms,
+                            onPlayCatchup = onPlayCatchup,
+                            modifier = Modifier.fillMaxSize(),
                         )
                     }
                 }
-                LazyColumn(state = rememberLazyListState(), modifier = Modifier.weight(1f)) {
-                    if (epgPrograms.isEmpty()) {
-                        item {
-                            Text(
-                                "该日暂无节目单",
-                                color = Color.White.copy(alpha = 0.5f),
-                                modifier = Modifier.padding(16.dp),
-                            )
+            }
+        }
+    }
+
+@Composable
+private fun EpgContent(
+    vm: AppViewModel,
+    epgPrograms: List<io.github.septrum101.iptv.core.Program>,
+    onPlayCatchup: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val current by vm.currentChannel
+    val fmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
+
+    Row(modifier = modifier) {
+        // 双栏级联 —— 左侧当日节目（默认今天并定位正在播），右侧窄日期列；
+        // 切换日期时节目列表从日期列左边缘继续向左推出
+        // 日期列顺序：明天（预告）、今天、昨天、前天 … 往前 7 天（服务端回看窗口）
+        val dates = remember {
+            val cal = Calendar.getInstance()
+            val fmtFull = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
+            val fmtShort = SimpleDateFormat("M/d", Locale.getDefault())
+            val weekNames = arrayOf("周日", "周一", "周二", "周三", "周四", "周五", "周六")
+            fun triple(offset: Int, label: String? = null): Triple<String, String, String> {
+                val c = cal.clone() as Calendar
+                c.add(Calendar.DAY_OF_MONTH, offset)
+                val short = fmtShort.format(c.time)
+                return Triple(
+                    label ?: short,
+                    fmtFull.format(c.time),
+                    weekNames[c.get(Calendar.DAY_OF_WEEK) - Calendar.SUNDAY],
+                )
+            }
+            listOf(triple(1, "明天")) + (0 downTo -7).map { off ->
+                triple(off, when (off) { 0 -> "今天"; -1 -> "昨天"; -2 -> "前天"; else -> null })
+            }
+        }
+        // 当前选中日期；null = 今天（默认）。换台重置回今天。
+        var dateSelected by remember(current?.uuid) { mutableStateOf<String?>(null) }
+        val todayFull = dates[1].second
+        val sel = dateSelected ?: todayFull
+        val progListState = rememberLazyListState()
+
+        // 日期变化即加载（null=今天）
+        LaunchedEffect(current?.uuid, dateSelected) {
+            current?.let { vm.loadEpg(it.uuid, dateSelected) }
+        }
+
+        // 面板打开期间每 30 秒重拉当前日期（配合服务端按需刷新，回看角标分钟级出现）
+        LaunchedEffect(current?.uuid, sel) {
+            while (true) {
+                kotlinx.coroutines.delay(30_000)
+                current?.let { vm.loadEpg(it.uuid, sel) }
+            }
+        }
+
+        // "今天"定位到正在播放的节目（仅首次数据到达时滚一次，轮询刷新不重置浏览位置）
+        var located by remember(sel) { mutableStateOf(false) }
+        LaunchedEffect(sel, epgPrograms) {
+            if (!located && sel == todayFull && epgPrograms.isNotEmpty()) {
+                val now = System.currentTimeMillis() / 1000
+                val idx = epgPrograms.indexOfFirst { it.start <= now && now < it.end }
+                if (idx >= 0) {
+                    progListState.scrollToItem(idx)
+                    located = true
+                }
+            }
+        }
+
+        Row(modifier = Modifier.weight(1f)) {
+            // ---- 左：当日节目列表（从日期列左边缘推出）----
+            AnimatedContent(
+                targetState = sel,
+                transitionSpec = {
+                    (slideInHorizontally { it } togetherWith slideOutHorizontally { -it })
+                },
+                modifier = Modifier.weight(1f),
+                label = "epg-programs",
+            ) { d ->
+                val meta = dates.firstOrNull { it.second == d }
+                Column(modifier = Modifier.fillMaxSize()) {
+                    // 完整日期信息集中在左栏头部
+                    Text(
+                        "${meta?.first ?: ""} · ${meta?.second ?: ""} ${meta?.third ?: ""}",
+                        color = Color.White.copy(alpha = 0.6f),
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    LazyColumn(state = progListState, modifier = Modifier.weight(1f)) {
+                        if (epgPrograms.isEmpty()) {
+                            item {
+                                Text(
+                                    "该日暂无节目单",
+                                    color = Color.White.copy(alpha = 0.5f),
+                                    modifier = Modifier.padding(16.dp),
+                                )
+                            }
                         }
-                    }
-                    items(epgPrograms, key = { "${it.start}-${it.name}" }) { p ->
-                        val catchup = p.catchupUrl
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable(enabled = catchup != null) { catchup?.let(onPlayCatchup) }
-                                .padding(horizontal = 14.dp, vertical = 8.dp),
-                        ) {
-                            Text(
-                                fmt.format(Date(p.start * 1000)),
-                                color = if (catchup != null) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.6f),
-                                style = MaterialTheme.typography.labelMedium,
-                                modifier = Modifier.width(44.dp),
-                            )
-                            Text(
-                                p.name,
-                                color = Color.White,
-                                style = MaterialTheme.typography.bodyMedium,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                            if (catchup != null) {
-                                Surface(color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.2f), shape = RoundedCornerShape(4.dp)) {
-                                    Text("回看", color = MaterialTheme.colorScheme.tertiary, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp))
+                        items(epgPrograms, key = { "${it.start}-${it.name}" }) { p ->
+                            val catchup = p.catchupUrl
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(enabled = catchup != null) { catchup?.let(onPlayCatchup) }
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                            ) {
+                                Text(
+                                    fmt.format(Date(p.start * 1000)),
+                                    color = if (catchup != null) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.6f),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    modifier = Modifier.width(42.dp),
+                                )
+                                Text(
+                                    p.name,
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (catchup != null) {
+                                    Surface(color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.2f), shape = RoundedCornerShape(4.dp)) {
+                                        Text("回看", color = MaterialTheme.colorScheme.tertiary, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp))
+                                    }
                                 }
                             }
                         }
                     }
                 }
-                Surface(onClick = onClose, color = Color.White.copy(alpha = 0.08f), modifier = Modifier.fillMaxWidth()) {
-                    Text("收起", color = Color.White, modifier = Modifier.padding(vertical = 10.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center, style = MaterialTheme.typography.labelMedium)
+            }
+
+            // ---- 右：日期窄列（仅短标签）----
+            LazyColumn(modifier = Modifier.width(84.dp).fillMaxHeight()) {
+                items(dates, key = { it.second }) { (label, date, _) ->
+                    val active = date == sel
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.22f) else Color.Transparent)
+                            .clickable { dateSelected = date }
+                            .padding(vertical = 12.dp),
+                        horizontalArrangement = Arrangement.Center,
+                    ) {
+                        Text(
+                            label,
+                            color = if (active) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.75f),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
         }
