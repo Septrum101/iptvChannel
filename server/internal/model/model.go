@@ -15,7 +15,7 @@ const (
 )
 
 // Categories returns the display order of all categories.
-var Categories = []string{CategoryCCTV, CategorySat, CategoryLocal, CategoryUHD, CategoryOther}
+var Categories = []string{CategoryCCTV, CategoryUHD, CategorySat, CategoryLocal, CategoryOther}
 
 // Channel is a TV channel aggregated from the upstream source.
 type Channel struct {

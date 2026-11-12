@@ -836,9 +836,12 @@ private fun ChannelPanel(
     ) {
         Row(modifier = Modifier.weight(1f)) {
             // ---- 左：分类窄列（常驻）----
+            // 分类列固定顺序：全部 → 央视 → 4K → 卫视 → 本地 → 其他（未知的排后面）
             val grouped = remember(channels) {
-                channels.groupBy(Channel::category)
-                    .map { (cat, list) -> (cat.ifBlank { "其他" }) to list }
+                val order = listOf("央视", "4K", "卫视", "本地", "其他")
+                val byCat = channels.groupBy { it.category.ifBlank { "其他" } }
+                order.filter { byCat.containsKey(it) }.map { it to byCat[it]!! } +
+                    byCat.filterKeys { it !in order }.map { it.key to it.value }
             }
             val cats = remember(grouped) { listOf("全部" to channels) + grouped }
             var catSelected by remember { mutableStateOf<String?>(null) } // null = 全部
