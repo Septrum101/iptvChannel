@@ -158,7 +158,12 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit) {
                     android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }
         }
-        onDispose { controller?.show(WindowInsetsCompat.Type.systemBars()) }
+        // 播放期间屏幕常亮，退出播放页恢复
+        window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        onDispose {
+            controller?.show(WindowInsetsCompat.Type.systemBars())
+            window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
     }
 
     // 24h 时钟（每 20 秒刷新）
