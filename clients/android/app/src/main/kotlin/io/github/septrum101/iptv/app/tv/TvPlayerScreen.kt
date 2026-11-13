@@ -94,7 +94,8 @@ fun TvPlayerScreen(vm: AppViewModel, onExit: () -> Unit) {
             .onPreviewKeyEvent { e ->
                 if (e.type != KeyEventType.KeyUp) return@onPreviewKeyEvent false
                 when (e.key) {
-                    Key.Menu -> {
+                    // 真机遥控器是 Menu 键；模拟器键盘没有 MENU 映射，F2/PageUp 等价
+                    Key.Menu, Key.F2, Key.PageUp -> {
                         if (!vm.isLive.value) vm.backToLive() else showEpg = !showEpg
                         true
                     }
