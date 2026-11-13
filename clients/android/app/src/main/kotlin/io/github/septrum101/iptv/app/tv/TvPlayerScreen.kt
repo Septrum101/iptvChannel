@@ -193,6 +193,7 @@ fun TvPlayerScreen(vm: AppViewModel) {
     var speedActive by remember { mutableStateOf(false) }
     var epgFocusThisOpen by remember { mutableStateOf(false) } // 菜单键开的本次面板会话聚焦节目单
     val rootFocus = remember { FocusRequester() }
+    val settingsFocus = remember { FocusRequester() } // 右下角设置按钮：面板日期列按右键直达
     val scope = rememberCoroutineScope()
 
     // 频道号直选：已输数字 + 超时/确认
@@ -576,7 +577,7 @@ fun TvPlayerScreen(vm: AppViewModel) {
                 }
             }
 
-            // 右下角：设置（仅频道面板打开时显示，与手机端一致；TV 无锁定）
+            // 右下角：设置（仅频道面板打开时显示；日期列按右键直达——tvExitRight）
             FadeOverlay(
                 visible = panelOpen,
                 modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 16.dp),
@@ -585,6 +586,7 @@ fun TvPlayerScreen(vm: AppViewModel) {
                     onClick = { showSettings = true },
                     color = Color(0x66000000),
                     shape = RoundedCornerShape(50),
+                    modifier = Modifier.focusRequester(settingsFocus),
                 ) {
                     Icon(Icons.Filled.Settings, "设置", tint = Color.White, modifier = Modifier.padding(8.dp).size(18.dp))
                 }
@@ -729,7 +731,7 @@ fun TvPlayerScreen(vm: AppViewModel) {
                 onPlayCatchup = { vm.playCatchup(it); panelOpen = false; controlsVisible = true },
                 tvMode = true,
                 tvFocusEpg = epgFocusThisOpen,
-                onOpenSettings = { showSettings = true },
+                tvExitRight = settingsFocus,
             )
         }
     }

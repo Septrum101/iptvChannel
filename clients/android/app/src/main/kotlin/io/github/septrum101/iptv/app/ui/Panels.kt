@@ -41,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
@@ -91,8 +92,8 @@ fun ChannelPanel(
     tvMode: Boolean = false,
     /** TV：本次面板会话是否聚焦节目单（菜单键开=真，OK 开=假；随面板关闭复位） */
     tvFocusEpg: Boolean = false,
-    /** TV：分类列尾部显示"设置"项（方向键到不了屏幕角落的悬浮按钮） */
-    onOpenSettings: (() -> Unit)? = null,
+    /** TV：面板最右列（日期列）按右键的出口目标（右下角设置按钮的焦点请求器） */
+    tvExitRight: FocusRequester? = null,
 ) {
     val current by vm.currentChannel
     val ctx = androidx.compose.ui.platform.LocalContext.current
@@ -181,30 +182,6 @@ fun ChannelPanel(
                             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                             maxLines = 1,
                         )
-                    }
-                }
-                // TV：分类列尾部的"设置"项（方向键到不了屏幕角落的悬浮设置按钮）
-                if (tvMode && onOpenSettings != null) {
-                    item(key = "tv-settings") {
-                        var settingsFocused by remember { mutableStateOf(false) }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 6.dp, vertical = 2.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(if (settingsFocused) MaterialTheme.colorScheme.primary.copy(alpha = 0.22f) else Color.Transparent)
-                                .onFocusChanged { settingsFocused = it.isFocused }
-                                .clickable { onOpenSettings() }
-                                .padding(vertical = 10.dp),
-                            horizontalArrangement = Arrangement.Center,
-                        ) {
-                            Text(
-                                "设置",
-                                color = if (settingsFocused) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.75f),
-                                style = MaterialTheme.typography.bodyMedium,
-                                maxLines = 1,
-                            )
-                        }
                     }
                 }
             }
@@ -337,6 +314,7 @@ fun ChannelPanel(
                 onPlayCatchup = onPlayCatchup,
                 tvMode = tvMode,
                 tvFocusEpg = tvFocusEpg,
+                tvExitRight = tvExitRight,
                 modifier = Modifier.weight(1f),
             )
         }
@@ -352,6 +330,7 @@ fun EpgContent(
     modifier: Modifier = Modifier,
     tvMode: Boolean = false,
     tvFocusEpg: Boolean = false,
+    tvExitRight: FocusRequester? = null,
 ) {
     val current by vm.currentChannel
     val fmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
@@ -540,6 +519,8 @@ fun EpgContent(
             }
 
             // ---- 右：日期窄列（仅短标签；固定 9 项不满屏，禁用拖动避免多余滚动）----
+            // TV：日期列是面板最右栏，按右键显式跳到面板外的设置按钮
+            // （默认方向搜索跨不过这段距离，focusProperties 手动指定出口）
             LazyColumn(modifier = Modifier.width(84.dp).fillMaxHeight(), userScrollEnabled = false) {
                 items(dates, key = { it.second }) { (label, date, _) ->
                     val active = date == sel
@@ -558,6 +539,18 @@ fun EpgContent(
                             )
                             .onFocusChanged { focused = it.isFocused }
                             .clickable { dateSelected = date }
+                            .then(
+                                // TV：日期列是面板最右栏，右键显式跳到设置按钮
+                                // （focusProperties 的方向属性在此版本搜索中不生效）
+                                if (tvMode && tvExitRight != null) {
+                                    Modifier.onPreviewKeyEvent { e ->
+                                        if (e.type == KeyEventType.KeyUp && e.key == Key.DirectionRight) {
+                                            runCatching { tvExitRight.requestFocus() }
+                                            true
+                                        } else false
+                                    }
+                                } else Modifier
+                            )
                             .padding(vertical = 10.dp),
                         horizontalArrangement = Arrangement.Center,
                     ) {
