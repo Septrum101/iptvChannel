@@ -16,7 +16,9 @@ func (s *Server) handleLive(c echo.Context) error {
 	}
 
 	channelName := s.channelNameByHost(host)
-	tok := tokenFrom(c)
+	// 流式路由不走 tokenMiddleware，须从 ?token= 现场解析——否则会话 TokenID=0，
+	// 换台踢会话（CloseByToken）永远匹配不上，僵尸流问题复现。
+	tok := s.resolveToken(c)
 	var tokenID int64
 	if tok != nil {
 		tokenID = tok.ID
@@ -45,7 +47,7 @@ func liveTargetHost(c echo.Context) string {
 // handleHlsPlaylist proxies a catchup playlist.
 func (s *Server) handleHlsPlaylist(c echo.Context) error {
 	key := c.Param("key")
-	tok := tokenFrom(c)
+	tok := s.resolveToken(c)
 	var tokenID int64
 	if tok != nil {
 		tokenID = tok.ID
@@ -57,7 +59,7 @@ func (s *Server) handleHlsPlaylist(c echo.Context) error {
 // handleHlsSegment proxies one HLS segment.
 func (s *Server) handleHlsSegment(c echo.Context) error {
 	key := c.Param("key")
-	tok := tokenFrom(c)
+	tok := s.resolveToken(c)
 	var tokenID int64
 	if tok != nil {
 		tokenID = tok.ID

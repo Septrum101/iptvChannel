@@ -77,6 +77,25 @@ func tokenFrom(c echo.Context) *model.Token {
 	return t
 }
 
+// resolveToken is tokenFrom for routes that bypass tokenMiddleware (the
+// streaming endpoints /rtp /udp /hls): they authenticate via ?token= in the
+// URL themselves, so nothing populated the context — resolve from the
+// plaintext here. Returns nil for anonymous streams (tokenID 0).
+func (s *Server) resolveToken(c echo.Context) *model.Token {
+	if t := tokenFrom(c); t != nil {
+		return t
+	}
+	plain := bearerToken(c)
+	if plain == "" {
+		return nil
+	}
+	tok, err := s.st.FindTokenByPlaintext(plain)
+	if err != nil || tok == nil || tok.Revoked {
+		return nil
+	}
+	return tok
+}
+
 // newTokenToucher rate-limits last_used_at writes to one per minute per token.
 func newTokenToucher(st *store.Store) *tokenToucher {
 	return &tokenToucher{st: st, seen: make(map[int64]time.Time)}
