@@ -3,6 +3,8 @@ package proxy
 import (
 	"fmt"
 	"net"
+
+	"golang.org/x/net/ipv4"
 	"net/http"
 	"sync"
 	"time"
@@ -161,6 +163,7 @@ func (u *Udpxy) acquire(target string) *mcastGroup {
 
 	u.groups[target] = g
 	go g.readLoop()
+	go g.membershipKeepalive(addr)
 
 	log.Debugf("joined multicast group %s", target)
 	return g
@@ -279,6 +282,35 @@ func (g *mcastGroup) close() {
 		close(sub)
 	}
 	g.subs = make(map[chan []byte]struct{})
+}
+
+// membershipKeepalive periodically re-asserts the group membership so the
+// kernel emits a fresh IGMP report. Upstream IPTV gear (BRAS / ONT IGMP
+// snooping) ages out forwarding entries; when the periodic router query or
+// our report is lost the group goes silent mid-stream — observed as streams
+// dying ~30s..2min after a channel switch on some devices. A leave+rejoin
+// forces an immediate report; the in-kernel window is two syscalls wide so
+// at most a couple of TS packets drop, imperceptible in the player.
+func (g *mcastGroup) membershipKeepalive(addr *net.UDPAddr) {
+	if g.owner == nil || g.owner.iface == nil {
+		return // dev hosts (default iface) don't need this
+	}
+	t := time.NewTicker(45 * time.Second)
+	defer t.Stop()
+	for range t.C {
+		if g.isClosed() {
+			return
+		}
+		g.mu.Lock()
+		conn := g.conn
+		g.mu.Unlock()
+		if conn == nil {
+			return
+		}
+		pc := ipv4.NewPacketConn(conn)
+		_ = pc.LeaveGroup(g.owner.iface, addr)
+		_ = pc.JoinGroup(g.owner.iface, addr)
+	}
 }
 
 // CountGroups reports joined groups (diagnostics).
