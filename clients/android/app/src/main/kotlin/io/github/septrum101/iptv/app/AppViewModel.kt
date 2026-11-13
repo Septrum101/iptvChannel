@@ -169,9 +169,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         currentChannel.value?.let { play(it) }
     }
 
-    /** 播放队列内上/下一个频道；返回新频道（无则 null）。 */
+    /** 播放队列内上/下一个频道；返回新频道（无则 null）。
+     *  队列为空时回退全频道列表按频道号排序（TV 上/下键换台走此路径）。 */
     fun playNeighbor(delta: Int): Channel? {
-        val queue = playQueue.value
+        val queue = playQueue.value.ifEmpty {
+            _channels.value.sortedBy { it.num.toIntOrNull() ?: Int.MAX_VALUE }
+        }
         val cur = currentChannel.value ?: return null
         val idx = queue.indexOfFirst { it.uuid == cur.uuid }
         if (idx < 0) return null

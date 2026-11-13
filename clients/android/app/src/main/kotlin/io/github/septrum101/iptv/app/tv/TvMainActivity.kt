@@ -19,9 +19,10 @@ import io.github.septrum101.iptv.app.AppViewModel
 import io.github.septrum101.iptv.app.ui.IptvTheme
 
 /**
- * TV 入口（LEANBACK_LAUNCHER）。与手机端共用 AppViewModel 与 :core 数据层，
- * 仅 UI 树不同：登录(配对码) → 频道墙 → 播放器。
- * 已配对的电视冷启动直进播放器并恢复上次频道（与手机端 boot 流程一致）。
+ * TV 入口（LEANBACK_LAUNCHER）。与手机端共 用 AppViewModel/:core 与同一套播放器 UI，
+ * 仅交互层不同（D-pad，见 TvPlayerScreen）。
+ * 已配对的电视冷启动直进播放器并恢复上次频道（与手机端 boot 流程一致）；
+ * 选台全靠频道面板，无独立频道墙（与手机端"播放器即主页"的定案一致）。
  */
 class TvMainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -36,40 +37,28 @@ class TvMainActivity : ComponentActivity() {
                 if (!vm.ready.value) {
                     Box(modifier = Modifier.fillMaxSize().background(Color(0xFF000000)))
                 } else {
-                    var screen by remember {
-                        mutableStateOf(if (settings.configured) TvScreen.Boot else TvScreen.Login)
+                    var inPlayer by remember {
+                        mutableStateOf(settings.configured) // 未配置先进登录页，配对成功即进播放器
                     }
-                    when (screen) {
-                        TvScreen.Login ->
-                            TvLoginScreen(vm) { screen = TvScreen.Browse }
-                        TvScreen.Boot -> {
+                    when {
+                        !inPlayer ->
+                            TvLoginScreen(vm) { inPlayer = true }
+                        else -> {
                             // 冷启动：等频道列表就绪后恢复上次频道（否则第一个），直进播放器
                             val channelsState by vm.channels.collectAsState()
                             LaunchedEffect(channelsState) {
-                                if (channelsState.isNotEmpty() && screen == TvScreen.Boot) {
+                                if (channelsState.isNotEmpty() && vm.currentChannel.value == null) {
                                     val target = vm.bootChannel.value
                                         ?.takeIf { l -> channelsState.any { it.uuid == l } }
                                         ?: channelsState.first().uuid
                                     channelsState.firstOrNull { it.uuid == target }?.let { vm.play(it) }
-                                    screen = TvScreen.Player
                                 }
                             }
-                            Box(modifier = Modifier.fillMaxSize().background(Color(0xFF000000)))
+                            TvPlayerScreen(vm)
                         }
-                        TvScreen.Browse ->
-                            TvBrowseScreen(vm) { screen = TvScreen.Player }
-                        TvScreen.Player ->
-                            TvPlayerScreen(vm) { screen = TvScreen.Browse }
                     }
                 }
             }
         }
     }
-}
-
-private sealed interface TvScreen {
-    data object Login : TvScreen
-    data object Boot : TvScreen
-    data object Browse : TvScreen
-    data object Player : TvScreen
 }
