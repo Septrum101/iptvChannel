@@ -239,11 +239,12 @@ func (g *mcastGroup) closeIfEmpty() bool {
 	}
 	g.closed = true
 	conn := g.conn
-	g.conn = nil
 	subs := g.subs
 	g.subs = make(map[chan []byte]struct{})
 	g.mu.Unlock()
 
+	// 只 Close 不置 nil：readLoop 无锁持有 g.conn 并发 Read（Close 会唤醒它退出），
+	// nil 赋值与之构成数据竞争，且会让 readLoop 下一轮 nil deref panic 拖崩整个进程。
 	if conn != nil {
 		_ = conn.Close()
 	}
