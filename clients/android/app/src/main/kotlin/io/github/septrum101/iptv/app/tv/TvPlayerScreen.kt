@@ -607,7 +607,14 @@ fun TvPlayerScreen(vm: AppViewModel) {
                     Surface(
                         shape = RoundedCornerShape(20.dp),
                         color = Color(0xF21C1C24),
-                        modifier = Modifier.width(380.dp),
+                        modifier = Modifier
+                            .width(380.dp)
+                            // Dialog 是独立窗口：Del/Escape 关窗（主窗口的返回映射到不了这里）
+                            .onPreviewKeyEvent { e ->
+                                if (e.type == KeyEventType.KeyUp &&
+                                    (e.key == Key.Backspace || e.key == Key.Escape)
+                                ) { showSettings = false; true } else false
+                            },
                     ) {
                         Column(
                             Modifier
@@ -738,6 +745,7 @@ fun TvPlayerScreen(vm: AppViewModel) {
                 onPlayCatchup = { vm.playCatchup(it); panelOpen = false; controlsVisible = true },
                 tvMode = true,
                 tvFocusEpg = epgFocusThisOpen,
+                onOpenSettings = { showSettings = true },
             )
         }
     }
