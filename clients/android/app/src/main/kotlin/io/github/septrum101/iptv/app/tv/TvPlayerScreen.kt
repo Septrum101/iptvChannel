@@ -350,6 +350,16 @@ fun TvPlayerScreen(vm: AppViewModel) {
                             }
                             true
                         }
+                        // ---- Esc = 返回（模拟器物理键盘的 Esc 是 KEYCODE_ESCAPE，
+                        // 不触发系统 BACK；真机遥控器无 Esc 键，此分支无副作用）----
+                        e.type == KeyEventType.KeyUp && e.key == Key.Escape -> {
+                            when {
+                                panelOpen -> { panelOpen = false; controlsVisible = false; epgFocusThisOpen = false }
+                                !isLive -> vm.backToLive()
+                                else -> showExitConfirm = true
+                            }
+                            true
+                        }
                         // ---- 菜单/F2：开面板并聚焦节目单；已开则收起（点外收起的等价物）----
                         e.type == KeyEventType.KeyUp && (e.key == Key.Menu || e.key == Key.F2 || e.key == Key.PageUp) -> {
                             if (panelOpen) { panelOpen = false; controlsVisible = false; epgFocusThisOpen = false } else openPanel(focusEpg = true)
