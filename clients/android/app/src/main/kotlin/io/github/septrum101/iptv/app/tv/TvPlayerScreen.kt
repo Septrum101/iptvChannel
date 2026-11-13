@@ -8,6 +8,8 @@ import android.content.IntentFilter
 import android.os.BatteryManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -60,6 +62,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -633,59 +636,40 @@ fun TvPlayerScreen(vm: AppViewModel) {
 
                             Text("连接", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Medium)
                             Spacer(Modifier.height(8.dp))
-                            val fieldColors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
-                                focusedTextColor = Color.White,
-                                unfocusedTextColor = Color.White,
-                                cursorColor = MaterialTheme.colorScheme.primary,
-                                focusedBorderColor = MaterialTheme.colorScheme.primary,
-                                unfocusedBorderColor = Color.White.copy(alpha = 0.25f),
-                                focusedLabelColor = MaterialTheme.colorScheme.primary,
-                                unfocusedLabelColor = Color.White.copy(alpha = 0.55f),
-                                focusedContainerColor = Color.Transparent,
-                                unfocusedContainerColor = Color.Transparent,
+                            // TV 只读展示（连接由配对码管理；TextField 会吃掉方向键焦点，
+                            // 导致后面的开关行方向键不可达）
+                            val serverDisplay = vm.settings.value.serverUrl.ifBlank { "未配置" }
+                            Text(
+                                "服务器  $serverDisplay",
+                                color = Color.White.copy(alpha = 0.7f),
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
-                            OutlinedTextField(
-                                value = serverInput,
-                                onValueChange = { serverInput = it },
-                                label = { Text("服务器地址", style = MaterialTheme.typography.bodySmall) },
-                                singleLine = true,
-                                textStyle = MaterialTheme.typography.bodySmall,
-                                colors = fieldColors,
-                                modifier = Modifier.fillMaxWidth().height(52.dp),
-                            )
-                            Spacer(Modifier.height(8.dp))
-                            OutlinedTextField(
-                                value = tokenInput,
-                                onValueChange = { tokenInput = it },
-                                label = { Text("设备令牌", style = MaterialTheme.typography.bodySmall) },
-                                singleLine = true,
-                                textStyle = MaterialTheme.typography.bodySmall,
-                                visualTransformation = if (tokenVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                                colors = fieldColors,
-                                modifier = Modifier.fillMaxWidth().height(52.dp),
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                "令牌由配对时自动配置",
+                                color = Color.White.copy(alpha = 0.5f),
+                                style = MaterialTheme.typography.labelSmall,
                             )
                             Spacer(Modifier.height(14.dp))
 
                             Text("显示", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Medium)
                             Spacer(Modifier.height(4.dp))
-                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                                Icon(Icons.Filled.Schedule, null, tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(14.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text("24 小时时间", color = Color.White, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                                Switch(checked = clockToggle, onCheckedChange = {
-                                    clockToggle = it
-                                    vm.saveDisplay(it, batteryToggle)
-                                }, modifier = Modifier.scale(0.75f))
-                            }
-                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                                Icon(Icons.Filled.BatteryFull, null, tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(14.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text("电量", color = Color.White, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                                Switch(checked = batteryToggle, onCheckedChange = {
-                                    batteryToggle = it
-                                    vm.saveDisplay(clockToggle, it)
-                                }, modifier = Modifier.scale(0.75f))
-                            }
+                            // TV：整行可聚焦（焦点高亮），Enter/点击切换；Switch 只作状态显示
+                            TvSettingSwitchRow(
+                                icon = { Icon(Icons.Filled.Schedule, null, tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(14.dp)) },
+                                label = "24 小时时间",
+                                checked = clockToggle,
+                                onToggle = { clockToggle = it; vm.saveDisplay(it, batteryToggle) },
+                                initialFocus = true,
+                            )
+                            TvSettingSwitchRow(
+                                icon = { Icon(Icons.Filled.BatteryFull, null, tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(14.dp)) },
+                                label = "电量",
+                                checked = batteryToggle,
+                                onToggle = { batteryToggle = it; vm.saveDisplay(clockToggle, it) },
+                            )
                         }
                     }
                 }
@@ -756,3 +740,65 @@ private val digitKeys = mapOf(
     Key.Zero to '0', Key.One to '1', Key.Two to '2', Key.Three to '3', Key.Four to '4',
     Key.Five to '5', Key.Six to '6', Key.Seven to '7', Key.Eight to '8', Key.Nine to '9',
 )
+
+
+/** TV 设置弹窗的开关行：整行可聚焦（焦点高亮背景），Enter/点击切换。 */
+@Composable
+private fun TvSettingSwitchRow(
+    icon: @Composable () -> Unit,
+    label: String,
+    checked: Boolean,
+    onToggle: (Boolean) -> Unit,
+    initialFocus: Boolean = false,
+) {
+    val rowFocus = remember { FocusRequester() }
+    // 弹窗打开后初始焦点稳定落在第一行（Dialog 初始焦点不定，导致步数导航不稳）
+    LaunchedEffect(Unit) {
+        if (initialFocus) {
+            kotlinx.coroutines.delay(250)
+            runCatching { rowFocus.requestFocus() }
+        }
+    }
+    var focused by remember { mutableStateOf(false) }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (focused) MaterialTheme.colorScheme.primary.copy(alpha = 0.15f) else Color.Transparent)
+            .onFocusChanged { focused = it.isFocused }
+            .then(if (initialFocus) Modifier.focusRequester(rowFocus) else Modifier)
+            // 显式按键处理（clickable 的内置键盘触发在 Dialog 内不可靠）
+            .focusable()
+            .onPreviewKeyEvent { e ->
+                val isOk = e.key == Key.DirectionCenter || e.key == Key.Enter
+                when {
+                    e.type == KeyEventType.KeyDown && isOk -> true
+                    e.type == KeyEventType.KeyUp && isOk -> { onToggle(!checked); true }
+                    else -> false
+                }
+            }
+            .padding(horizontal = 6.dp, vertical = 4.dp),
+    ) {
+        icon()
+        Spacer(Modifier.width(8.dp))
+        Text(label, color = Color.White, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+        // 自绘开关指示（M3 Switch 自身可聚焦会吞 Enter，交互统一由行处理）
+        Box(
+            modifier = Modifier
+                .width(40.dp)
+                .height(22.dp)
+                .clip(RoundedCornerShape(11.dp))
+                .background(if (checked) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.15f)),
+            contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart,
+        ) {
+            Box(
+                modifier = Modifier
+                    .padding(horizontal = 2.dp)
+                    .size(18.dp)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(Color.White),
+            )
+        }
+    }
+}
