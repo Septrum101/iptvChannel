@@ -350,9 +350,10 @@ fun TvPlayerScreen(vm: AppViewModel) {
                             }
                             true
                         }
-                        // ---- Esc = 返回（模拟器物理键盘的 Esc 是 KEYCODE_ESCAPE，
-                        // 不触发系统 BACK；真机遥控器无 Esc 键，此分支无副作用）----
-                        e.type == KeyEventType.KeyUp && e.key == Key.Escape -> {
+                        // ---- Esc/Backspace = 返回（模拟器物理键盘的 Esc 在 QEMU 前端
+                        // 就被保留拦截、且 KEYCODE_ESCAPE 不触发系统 BACK；Backspace 紧邻
+                        // Esc 可直达。真机遥控器无此二键，无副作用）----
+                        e.type == KeyEventType.KeyUp && (e.key == Key.Escape || e.key == Key.Backspace) -> {
                             when {
                                 panelOpen -> { panelOpen = false; controlsVisible = false; epgFocusThisOpen = false }
                                 !isLive -> vm.backToLive()
