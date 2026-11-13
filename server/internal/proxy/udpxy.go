@@ -105,6 +105,10 @@ func (u *Udpxy) Serve(w http.ResponseWriter, r *http.Request, host, channelName 
 		select {
 		case <-ctx.Done():
 			return
+		case <-session.Done():
+			// 同令牌的新播放请求（换台）踢掉了本会话：立即停流。即使旧 TCP
+			// 连接因隧道丢包半死（RST 丢失），也能立刻释放带宽与组播订阅。
+			return
 		case pkt, ok := <-sub:
 			if !ok {
 				// Group died (e.g. upstream left the IPTV network). The

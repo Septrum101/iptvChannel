@@ -28,6 +28,17 @@ type Session struct {
 
 	bytes      atomic.Int64
 	lastActive atomic.Int64
+
+	cancelOnce sync.Once
+	done       chan struct{}
+}
+
+// Done is closed when the session is cancelled (e.g. the same device starts
+// watching another channel); stream handlers select on it to stop serving.
+func (s *Session) Done() <-chan struct{} { return s.done }
+
+func (s *Session) cancel() {
+	s.cancelOnce.Do(func() { close(s.done) })
 }
 
 // Bytes returns the total bytes served to this session.
@@ -63,6 +74,7 @@ func (m *Manager) Start(kind SessionKind, clientIP, target, channel string, toke
 		Channel:   channel,
 		TokenID:   tokenID,
 		StartedAt: time.Now(),
+		done:      make(chan struct{}),
 	}
 	s.lastActive.Store(time.Now().Unix())
 
@@ -70,6 +82,33 @@ func (m *Manager) Start(kind SessionKind, clientIP, target, channel string, toke
 	m.sessions[s.ID] = s
 	m.mu.Unlock()
 	return s
+}
+
+// CloseByToken cancels all sessions of one kind belonging to a device token
+// and returns how many were cancelled. Used when the device starts watching
+// another channel: the previous live stream is cut immediately even if its
+// TCP connection lingers (e.g. a tunnel swallowed the RST), which otherwise
+// keeps streaming into a dead peer and starves the new stream of bandwidth.
+func (m *Manager) CloseByToken(tokenID int64, kind SessionKind) int {
+	if tokenID == 0 {
+		return 0
+	}
+	m.mu.RLock()
+	var victims []*Session
+	for _, s := range m.sessions {
+		if s.TokenID == tokenID && s.Kind == kind {
+			victims = append(victims, s)
+		}
+	}
+	m.mu.RUnlock()
+
+	for _, s := range victims {
+		s.cancel()
+		m.mu.Lock()
+		delete(m.sessions, s.ID)
+		m.mu.Unlock()
+	}
+	return len(victims)
 }
 
 // ActiveChannels returns the distinct channel names that currently have live

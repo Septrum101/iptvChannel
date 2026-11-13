@@ -131,3 +131,82 @@ func TestLiveChannelSwitchStorm(t *testing.T) {
 	}
 	t.Logf("observer survived storm: %d bytes during storm, source sent %d packets", got, sentA.Load())
 }
+
+// TestTokenKickCutsStream verifies the channel-switch bandwidth fix: when the
+// same device token starts a new stream, CloseByToken must immediately cut
+// the old session's stream even though its TCP connection is still "alive"
+// (simulating a tunnel swallowing the RST — the client is gone but the
+// connection lingers).
+func TestTokenKickCutsStream(t *testing.T) {
+	grpA := "239.255.0.13:5199"
+	stopA, _ := startSource(t, grpA, time.Millisecond)
+	defer stopA()
+
+	mgr := NewManager()
+	u, err := NewUdpxy(mgr, "")
+	if err != nil {
+		t.Fatalf("NewUdpxy: %v", err)
+	}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/rtp/", func(w http.ResponseWriter, r *http.Request) {
+		host := r.URL.Path[len("/rtp/"):]
+		u.Serve(w, r, host, "test", 42) // tokenID 42
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	// Old stream: client vanished but connection lingers (we simply never read).
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/rtp/"+grpA, nil)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	defer resp.Body.Close()
+
+	// Wait until the session is registered and streaming.
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if mgr.Count() > 0 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if mgr.Count() == 0 {
+		t.Fatal("no live session registered")
+	}
+
+	// Channel switch: v2ChannelPlay equivalent kicks the token's live session.
+	if n := mgr.CloseByToken(42, KindLive); n != 1 {
+		t.Fatalf("CloseByToken kicked %d sessions, want 1", n)
+	}
+
+	// The lingering connection must be cut by the server now: body read ends.
+	errCh := make(chan error, 1)
+	go func() {
+		buf := make([]byte, 4096)
+		// first read may already be EOF
+		if _, err := resp.Body.Read(buf); err != nil {
+			errCh <- err
+		} else {
+			// keep reading until the cut propagates
+			for {
+				if _, err := resp.Body.Read(buf); err != nil {
+					errCh <- err
+					return
+				}
+			}
+		}
+	}()
+	select {
+	case <-errCh:
+		// stream cut as expected
+	case <-time.After(3 * time.Second):
+		t.Fatal("old stream still alive 3s after token kick")
+	}
+	if mgr.Count() != 0 {
+		t.Fatalf("sessions after kick: %d, want 0", mgr.Count())
+	}
+}

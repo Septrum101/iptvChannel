@@ -1,6 +1,7 @@
 package server
 
 import (
+	"github.com/Septrum101/iptvChannel/internal/proxy"
 	"net/http"
 	"sort"
 	"strconv"
@@ -167,6 +168,14 @@ func (s *Server) v2ChannelPlay(c echo.Context) error {
 	}
 	if s.udpxy == nil {
 		return echo.NewHTTPError(http.StatusServiceUnavailable, "直播代理未启用")
+	}
+
+	// 换台必经此接口：立即踢掉该设备令牌的旧直播会话。旧 TCP 连接可能因
+	// 隧道丢包半死（RST 未送达），服务端会继续向死对端推流——双流打满出口
+	// 带宽导致新流饥饿（客户端表现为缓冲）。按令牌踢单设备会话，不影响
+	// 其他设备。
+	if tok := tokenFrom(c); tok != nil {
+		s.mgr.CloseByToken(tok.ID, proxy.KindLive)
 	}
 
 	base := s.externalBase(c)
