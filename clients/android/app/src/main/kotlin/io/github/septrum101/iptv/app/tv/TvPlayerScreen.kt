@@ -582,11 +582,15 @@ fun TvPlayerScreen(vm: AppViewModel) {
                 visible = panelOpen,
                 modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 16.dp),
             ) {
+                var settingsFocused by remember { mutableStateOf(false) }
                 Surface(
                     onClick = { showSettings = true },
-                    color = Color(0x66000000),
+                    // 焦点高亮：右键跳过来时用户能看见焦点在哪
+                    color = if (settingsFocused) MaterialTheme.colorScheme.primary.copy(alpha = 0.35f) else Color(0x66000000),
                     shape = RoundedCornerShape(50),
-                    modifier = Modifier.focusRequester(settingsFocus),
+                    modifier = Modifier
+                        .focusRequester(settingsFocus)
+                        .onFocusChanged { settingsFocused = it.isFocused },
                 ) {
                     Icon(Icons.Filled.Settings, "设置", tint = Color.White, modifier = Modifier.padding(8.dp).size(18.dp))
                 }
@@ -630,7 +634,17 @@ fun TvPlayerScreen(vm: AppViewModel) {
                                 Icon(Icons.Filled.Settings, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(8.dp))
                                 Text("设置", color = Color.White, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                                androidx.compose.material3.IconButton(onClick = { showSettings = false }) {
+                                var closeFocused by remember { mutableStateOf(false) }
+                                androidx.compose.material3.IconButton(
+                                    onClick = { showSettings = false },
+                                    modifier = Modifier
+                                        .onFocusChanged { closeFocused = it.isFocused }
+                                        .background(
+                                            if (closeFocused) MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                                            else Color.Transparent,
+                                            RoundedCornerShape(50),
+                                        ),
+                                ) {
                                     Icon(Icons.Filled.Close, "关闭", tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(18.dp))
                                 }
                             }
