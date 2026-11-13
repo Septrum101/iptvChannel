@@ -254,6 +254,7 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit) {
     var playerError by remember { mutableStateOf<String?>(null) }
     var catchupProgress by remember { mutableStateOf(0f) }
     var speedActive by remember { mutableStateOf(false) } // 正在长按 2x
+    var autoRetries by remember { mutableStateOf(0) } // 断流自愈次数（READY 后清零）
     var holdHandled by remember { mutableStateOf(false) } // 长按后抑制本次点击
     val gestureScope = rememberCoroutineScope()
 
@@ -284,10 +285,19 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit) {
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 buffering = playbackState == Player.STATE_BUFFERING
-                if (playbackState == Player.STATE_READY) playerError = null
+                if (playbackState == Player.STATE_READY) { playerError = null; autoRetries = 0 }
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                // 断流自愈：直播连接被服务端换台踢流/网络抖动断开时自动重连（上限防死循环），
+                // 超限才落错误卡片走手动重试
+                val u: String? = url
+                if (u != null && autoRetries < 5) {
+                    autoRetries++
+                    playerError = null
+                    PlayerFactory.switchTo(p, u, isLive)
+                    return
+                }
                 playerError = when (error.errorCode) {
                     PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
                     PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ->
@@ -298,6 +308,30 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit) {
         }
         p.addListener(listener)
         onDispose { p.removeListener(listener) }
+    }
+
+    // 缓冲停滞看门狗：连接被对端静默断开时 ExoPlayer 停在 BUFFERING 不报错也不重连
+    // （表现"缓冲圈无限转、服务端已无会话"）——缓冲位置 12 秒无增长即强制重连
+    LaunchedEffect(buffering, url) {
+        val u: String? = url
+        if (buffering && u != null) {
+            var stagnant = 0
+            var lastBuffered = -1L
+            while (true) {
+                kotlinx.coroutines.delay(3000)
+                val p = player ?: break
+                val buf = p.bufferedPosition
+                stagnant = if (buf == lastBuffered) stagnant + 1 else 0
+                lastBuffered = buf
+                if (stagnant >= 4) {
+                    if (autoRetries < 5) {
+                        autoRetries++
+                        PlayerFactory.switchTo(p, u, isLive)
+                    }
+                    stagnant = 0
+                }
+            }
+        }
     }
 
     // 回看进度条

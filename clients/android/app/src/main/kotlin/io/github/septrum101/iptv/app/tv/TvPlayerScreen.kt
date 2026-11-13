@@ -191,6 +191,7 @@ fun TvPlayerScreen(vm: AppViewModel) {
     var playerError by remember { mutableStateOf<String?>(null) }
     var catchupProgress by remember { mutableStateOf(0f) }
     var speedActive by remember { mutableStateOf(false) }
+    var autoRetries by remember { mutableStateOf(0) } // 断流自愈次数（READY 后清零）
     var epgFocusThisOpen by remember { mutableStateOf(false) } // 菜单键开的本次面板会话聚焦节目单
     val rootFocus = remember { FocusRequester() }
     val settingsFocus = remember { FocusRequester() } // 右下角设置按钮：面板日期列按右键直达
@@ -223,20 +224,54 @@ fun TvPlayerScreen(vm: AppViewModel) {
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 buffering = playbackState == Player.STATE_BUFFERING
-                if (playbackState == Player.STATE_READY) playerError = null
+                if (playbackState == Player.STATE_READY) { playerError = null; autoRetries = 0 }
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                playerError = when (error.errorCode) {
-                    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
-                    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ->
-                        "网络连接失败（未在 IPTV 网络内无法播放直播）"
-                    else -> "播放失败：${error.errorCodeName}"
+                // 直播流断开自愈：服务端换台踢流/网络抖动会导致 IO 错误——
+                // 自动重连（上限防死循环），回看流同样适用
+                val u: String? = url
+                if (u != null && autoRetries < 5) {
+                    autoRetries++
+                    playerError = null
+                    p?.let { PlayerFactory.switchTo(it, u, isLive) }
+                } else {
+                    playerError = when (error.errorCode) {
+                        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+                        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ->
+                            "网络连接失败（未在 IPTV 网络内无法播放直播）"
+                        else -> "播放失败：${error.errorCodeName}"
+                    }
                 }
             }
         }
         p.addListener(listener)
         onDispose { p.removeListener(listener) }
+    }
+
+    // 缓冲停滞看门狗：直播连接被对端静默断开时 ExoPlayer 可能停在 BUFFERING 不报错
+    // （连接已死、无数据、无重连）——连续 12 秒缓冲无增长即强制重连。修复"两端都卡
+    // 在缓冲圈、服务端却已无会话"的躺平形态。
+    LaunchedEffect(buffering, url) {
+        val u: String? = url
+        if (buffering && u != null) {
+            var stagnant = 0
+            var lastBuffered = -1L
+            while (true) {
+                kotlinx.coroutines.delay(3000)
+                val p = player ?: break
+                val buf = p.bufferedPosition
+                stagnant = if (buf == lastBuffered) stagnant + 1 else 0
+                lastBuffered = buf
+                if (stagnant >= 4) {
+                    if (autoRetries < 5) {
+                        autoRetries++
+                        PlayerFactory.switchTo(p, u, isLive)
+                    }
+                    stagnant = 0
+                }
+            }
+        }
     }
 
     // 回看进度条
