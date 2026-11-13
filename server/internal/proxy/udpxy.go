@@ -89,6 +89,10 @@ func (u *Udpxy) Serve(w http.ResponseWriter, r *http.Request, host, channelName 
 		flusher.Flush()
 	}
 
+	// 单客户端写超时：隧道/弱网客户端 TCP 窗口卡死时，无超时的 Write 会永久阻塞
+	// （会话泄漏、组无法回收）。15s 无进展即判死断开。
+	rc := http.NewResponseController(w)
+
 	ctx := r.Context()
 
 	// Fail fast when the group never yields a packet (e.g. the host is not
@@ -111,6 +115,7 @@ func (u *Udpxy) Serve(w http.ResponseWriter, r *http.Request, host, channelName 
 				gotFirst = true
 				firstPacket.Stop()
 			}
+			_ = rc.SetWriteDeadline(time.Now().Add(15 * time.Second))
 			if _, err := w.Write(pkt); err != nil {
 				return
 			}
@@ -200,7 +205,9 @@ func (g *mcastGroup) subscribe() chan []byte {
 	if g.closed {
 		return nil
 	}
-	sub := make(chan []byte, 256)
+	// 4096 包 ≈ 5.4MB ≈ 10Mbps 码率下 4 秒的余量：隧道/弱网客户端的写抖动
+	// 不至于立刻触发丢包（此前 256 包仅 0.27s，隧道客户端极易花屏/卡顿）。
+	sub := make(chan []byte, 4096)
 	g.subs[sub] = struct{}{}
 	return sub
 }
@@ -208,12 +215,42 @@ func (g *mcastGroup) subscribe() chan []byte {
 func (g *mcastGroup) unsubscribe(sub chan []byte) {
 	g.mu.Lock()
 	delete(g.subs, sub)
-	empty := len(g.subs) == 0 && !g.closed
+	last := len(g.subs) == 0 && !g.closed
 	g.mu.Unlock()
 
-	if empty {
-		u_release(g)
+	if !last {
+		return
 	}
+	// 释放前重验：上面判定 empty 与此处之间，可能有新订阅者进入（竞态窗口）。
+	// 有则放弃释放，组继续服务新订阅者——否则新订阅者会被 close 误杀（闪断）。
+	if g.closeIfEmpty() {
+		u_removeFromOwner(g)
+	}
+}
+
+// closeIfEmpty atomically re-checks that the group still has no subscribers
+// before tearing down. It returns false when a subscriber arrived inside the
+// race window (or the group is already closed), leaving the group alive.
+func (g *mcastGroup) closeIfEmpty() bool {
+	g.mu.Lock()
+	if g.closed || len(g.subs) > 0 {
+		g.mu.Unlock()
+		return false
+	}
+	g.closed = true
+	conn := g.conn
+	g.conn = nil
+	subs := g.subs
+	g.subs = make(map[chan []byte]struct{})
+	g.mu.Unlock()
+
+	if conn != nil {
+		_ = conn.Close()
+	}
+	for sub := range subs { // 本路径下 subs 必空；保留循环以防未来语义变化
+		close(sub)
+	}
+	return true
 }
 
 func (g *mcastGroup) isClosed() bool {
@@ -246,11 +283,16 @@ func (u *Udpxy) CountGroups() int {
 	return len(u.groups)
 }
 
-// u_release shuts a group down and removes it from its owning Udpxy so a
-// later acquire can retry the join. It is a free function to keep the lock
-// order obvious: g.mu is never held while taking owner.mu.
+// u_release shuts a group down unconditionally and removes it from its owning
+// Udpxy so a later acquire can retry the join. Used by the readLoop error path
+// (upstream died). It is a free function to keep the lock order obvious:
+// g.mu is never held while taking owner.mu.
 func u_release(g *mcastGroup) {
 	g.close()
+	u_removeFromOwner(g)
+}
+
+func u_removeFromOwner(g *mcastGroup) {
 	if g.owner != nil {
 		g.owner.mu.Lock()
 		if cur, ok := g.owner.groups[g.host]; ok && cur == g {

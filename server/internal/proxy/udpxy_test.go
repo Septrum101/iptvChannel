@@ -3,6 +3,8 @@ package proxy
 import (
 	"bytes"
 	"net/url"
+	"sync"
+	"sync/atomic"
 	"testing"
 )
 
@@ -53,6 +55,86 @@ func TestParseTarget(t *testing.T) {
 	}
 	if _, err := ParseTarget("not an address"); err == nil {
 		t.Error("garbage should be rejected")
+	}
+}
+
+// TestUnsubscribeReleaseRace hammers the race window where the last subscriber
+// is leaving while a new one joins the same group. Before the closeIfEmpty
+// fix, the departing subscriber's release could close the newcomer's channel:
+// the newcomer's Serve loop observed ok=false and dropped the connection
+// (clients saw an immediate stream cut, e.g. right after a channel switch).
+func TestUnsubscribeReleaseRace(t *testing.T) {
+	const rounds = 100_000
+	var killed atomic.Int64 // subscribe succeeded but the sub was closed by the release race
+
+	for i := 0; i < rounds; i++ {
+		u := &Udpxy{groups: make(map[string]*mcastGroup)}
+		g := &mcastGroup{owner: u, host: "239.255.255.250:1999", subs: make(map[chan []byte]struct{})}
+		u.groups[g.host] = g
+
+		// Subscriber A joins, then leaves concurrently with B joining.
+		subA := g.subscribe()
+		if subA == nil {
+			t.Fatal("subscribe A failed on fresh group")
+		}
+		var wg sync.WaitGroup
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			g.unsubscribe(subA)
+		}()
+		subB := g.subscribe()
+		if subB != nil {
+			// B must never see a closed channel caused by A's release.
+			select {
+			case _, ok := <-subB:
+				if !ok {
+					killed.Add(1)
+				}
+			default:
+			}
+			g.unsubscribe(subB)
+		}
+		wg.Wait()
+	}
+	if k := killed.Load(); k > 0 {
+		t.Fatalf("release race killed %d subscribers (want 0)", k)
+	}
+}
+
+// TestUnsubscribeLastReleases verifies the group is actually released (removed
+// from the owner map) once the last subscriber is really gone.
+func TestUnsubscribeLastReleases(t *testing.T) {
+	u := &Udpxy{groups: make(map[string]*mcastGroup)}
+	g := &mcastGroup{owner: u, host: "239.255.255.251:1999", subs: make(map[chan []byte]struct{})}
+	u.groups[g.host] = g
+
+	sub := g.subscribe()
+	if sub == nil {
+		t.Fatal("subscribe failed")
+	}
+	g.unsubscribe(sub)
+
+	if _, ok := u.groups[g.host]; ok {
+		t.Fatal("group still registered after last unsubscribe")
+	}
+	if !g.isClosed() {
+		t.Fatal("group not closed after last unsubscribe")
+	}
+}
+
+// TestSubscribeAfterRelease verifies a post-release subscribe is rejected
+// (nil → Serve answers 503) instead of handing out a dead channel.
+func TestSubscribeAfterRelease(t *testing.T) {
+	u := &Udpxy{groups: make(map[string]*mcastGroup)}
+	g := &mcastGroup{owner: u, host: "239.255.255.252:1999", subs: make(map[chan []byte]struct{})}
+	u.groups[g.host] = g
+
+	sub := g.subscribe()
+	g.unsubscribe(sub)
+
+	if s := g.subscribe(); s != nil {
+		t.Fatal("subscribe on closed group must return nil")
 	}
 }
 
