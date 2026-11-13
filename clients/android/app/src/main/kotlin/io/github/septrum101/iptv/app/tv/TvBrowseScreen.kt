@@ -1,4 +1,4 @@
-package io.github.septrum101.iptv.tv.ui
+package io.github.septrum101.iptv.app.tv
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.focusable
@@ -28,12 +28,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import io.github.septrum101.iptv.app.AppViewModel
 import io.github.septrum101.iptv.core.Channel
-import io.github.septrum101.iptv.tv.TvViewModel
 
 /** TV channel wall with category row + D-pad friendly grid. */
 @Composable
-fun TvBrowseScreen(vm: TvViewModel, onPlay: () -> Unit) {
+fun TvBrowseScreen(vm: AppViewModel, onPlay: () -> Unit) {
     val channels by vm.channels.collectAsState()
     val categories by vm.categories.collectAsState()
     val loading by vm.loading.collectAsState()

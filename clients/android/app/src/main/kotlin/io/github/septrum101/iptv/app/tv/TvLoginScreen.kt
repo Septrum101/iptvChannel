@@ -1,4 +1,4 @@
-package io.github.septrum101.iptv.tv.ui
+package io.github.septrum101.iptv.app.tv
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -33,11 +33,11 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.focusable
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import io.github.septrum101.iptv.tv.TvViewModel
+import io.github.septrum101.iptv.app.AppViewModel
 
 /** TV 登录页：默认 6 位配对码（遥控器数字键输入），高级模式手输地址+令牌。 */
 @Composable
-fun TvLoginScreen(vm: TvViewModel, onLoggedIn: () -> Unit) {
+fun TvLoginScreen(vm: AppViewModel, onLoggedIn: () -> Unit) {
     val initial by vm.settings
     var advanced by remember { mutableStateOf(false) }
     var server by remember(initial.serverUrl) { mutableStateOf(initial.serverUrl) }

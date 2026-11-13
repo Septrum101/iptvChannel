@@ -93,6 +93,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { onResult(repo.testConnection(serverUrl, token)) }
     }
 
+    /** Log in on the TV side with a 6-digit pairing code: redeem the full token + normalized server address. */
+    fun redeemLogin(serverUrl: String, code: String, onDone: (ok: Boolean, message: String?) -> Unit) {
+        viewModelScope.launch {
+            repo.redeem(serverUrl, code)
+                .onSuccess { resp ->
+                    saveAndEnter(resp.serverUrl, resp.token) { ok ->
+                        onDone(ok, if (ok) null else "连接成功但未获取到频道")
+                    }
+                }
+                .onFailure { onDone(false, "配对码无效或已过期：${it.message}") }
+        }
+    }
+
     fun saveAndEnter(serverUrl: String, token: String, onDone: (Boolean) -> Unit) {
         viewModelScope.launch {
             store.save(serverUrl, token)

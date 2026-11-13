@@ -17,4 +17,3 @@ dependencyResolutionManagement {
 rootProject.name = "iptvClient"
 include(":core")
 include(":app")
-include(":tv")

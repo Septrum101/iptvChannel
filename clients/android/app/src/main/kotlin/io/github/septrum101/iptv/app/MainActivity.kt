@@ -20,7 +20,6 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import io.github.septrum101.iptv.app.ui.IptvTheme
 import io.github.septrum101.iptv.app.ui.LoginScreen
-import io.github.septrum101.iptv.app.ui.MainScreen
 import io.github.septrum101.iptv.app.ui.PlayerScreen
 
 class MainActivity : ComponentActivity() {
@@ -67,11 +66,6 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                         Box(modifier = androidx.compose.ui.Modifier.fillMaxSize().background(Color(0xFF101014)))
-                    }
-                    composable("channels") {
-                        MainScreen(vm = vm) { ch ->
-                            nav.navigate("player/${ch.uuid}")
-                        }
                     }
                     composable("player/{uuid}") { entry ->
                         val activity = LocalContext.current as? android.app.Activity
