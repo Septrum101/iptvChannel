@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	log "github.com/sirupsen/logrus"
@@ -25,9 +26,10 @@ type Udpxy struct {
 
 // mcastGroup is one joined multicast address with fan-out to subscribers.
 type mcastGroup struct {
-	owner *Udpxy
-	host  string
-	conn  *net.UDPConn
+	owner   *Udpxy
+	host    string
+	groupIP net.IP // 本组多播地址（readLoop 按 dst 过滤防串流）
+	conn    *net.UDPConn
 
 	rxPkts  atomic.Int64 // 收包统计（描点：上游断供诊断）
 	rxBytes atomic.Int64
@@ -177,6 +179,7 @@ func (u *Udpxy) acquire(target string) *mcastGroup {
 		g.close()
 		return g
 	}
+	g.groupIP = addr.IP
 	conn, err := net.ListenMulticastUDP("udp4", u.iface, addr)
 	if err != nil {
 		log.WithError(err).Errorf("join multicast group %s failed", target)
@@ -185,6 +188,17 @@ func (u *Udpxy) acquire(target string) *mcastGroup {
 	}
 	g.conn = conn
 	_ = conn.SetReadBuffer(1 << 20)
+	// 防“串流”：Go 的 ListenMulticastUDP bind 的是 wildcard(0.0.0.0:port)，而 Linux
+	// 对 wildcard socket 默认 IP_MULTICAST_ALL=1——会收到本机 join 的所有组播组的包，
+	// 不只是本组。多频道并发时每个组的包被复制进所有组的 socket，fan-out 后每路 HTTP
+	// 流混入其他频道的 TS（实测同 PID 双 CC 交织、音频 PTS 双时间基横跳 26s，客户端
+	// 解码错乱/转圈/SEGV）。显式关闭（IP_MULTICAST_ALL=49；非 Linux 平台无此选项，
+	// setsockopt 报错忽略，由 readLoop 的 dst 过滤兜底）。
+	if raw, err := conn.SyscallConn(); err == nil {
+		_ = raw.Control(func(fd uintptr) {
+			_ = syscall.SetsockoptInt(int(fd), syscall.IPPROTO_IP, 49 /* IP_MULTICAST_ALL */, 0)
+		})
+	}
 
 	u.groups[target] = g
 	go g.readLoop()
@@ -215,9 +229,11 @@ func (g *mcastGroup) rxStats() {
 }
 
 func (g *mcastGroup) readLoop() {
+	pc := ipv4.NewPacketConn(g.conn)
+	_ = pc.SetControlMessage(ipv4.FlagDst, true)
 	buf := make([]byte, 65536)
 	for {
-		n, err := g.conn.Read(buf)
+		n, cm, _, err := pc.ReadFrom(buf)
 		if err != nil {
 			if !g.isClosed() {
 				log.WithError(err).Warnf("multicast read %s failed", g.host)
@@ -226,6 +242,11 @@ func (g *mcastGroup) readLoop() {
 			return
 		}
 		if n == 0 {
+			continue
+		}
+		// 串流兜底防御：wildcard bind + IP_MULTICAST_ALL 语义下他组的包可能误投递到
+		// 本 socket（IP_MULTICAST_ALL 关闭失败的平台），按包目的地址精确丢弃。
+		if cm != nil && cm.Dst != nil && !cm.Dst.Equal(g.groupIP) {
 			continue
 		}
 
