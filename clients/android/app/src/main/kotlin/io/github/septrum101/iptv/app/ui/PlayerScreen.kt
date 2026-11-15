@@ -310,26 +310,30 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit) {
         onDispose { p.removeListener(listener) }
     }
 
-    // 缓冲停滞看门狗：连接被对端静默断开时 ExoPlayer 停在 BUFFERING 不报错也不重连
-    // （表现"缓冲圈无限转、服务端已无会话"）——缓冲位置 12 秒无增长即强制重连
-    LaunchedEffect(buffering, url) {
-        val u: String? = url
-        if (buffering && u != null) {
-            var stagnant = 0
-            var lastBuffered = -1L
-            while (true) {
-                kotlinx.coroutines.delay(3000)
-                val p = player ?: break
-                val buf = p.bufferedPosition
-                stagnant = if (buf == lastBuffered) stagnant + 1 else 0
-                lastBuffered = buf
-                if (stagnant >= 4) {
-                    if (autoRetries < 5) {
-                        autoRetries++
-                        PlayerFactory.switchTo(p, u, isLive)
-                    }
-                    stagnant = 0
+    // 播放停滞看门狗：静默断流有两种形态——①BUFFERING 停滞（缓冲圈无限转、服务端已无
+    // 会话）②READY 停滞（画面定格，连 onPlayerError 都不抛）。对 playWhenReady 的流
+    // 监测：播放中须 position 与 buffered 双冻结、缓冲中 buffered 冻结，连续 12 秒才
+    // 强制重连——解码慢（position 停但数据仍在收）不误杀；暂停不监测
+    LaunchedEffect(url) {
+        val u = url ?: return@LaunchedEffect
+        var stagnant = 0
+        var lastMark = -1L
+        var lastBuf = -1L
+        while (true) {
+            kotlinx.coroutines.delay(3000)
+            val p = player ?: break
+            if (!p.playWhenReady) { stagnant = 0; lastMark = -1L; lastBuf = -1L; continue }
+            val mark = if (p.isPlaying) p.currentPosition else p.bufferedPosition
+            val frozen = mark == lastMark && p.bufferedPosition == lastBuf
+            stagnant = if (frozen) stagnant + 1 else 0
+            lastMark = mark
+            lastBuf = p.bufferedPosition
+            if (stagnant >= 4) {
+                if (autoRetries < 5) {
+                    autoRetries++
+                    PlayerFactory.switchTo(p, u, isLive)
                 }
+                stagnant = 0
             }
         }
     }
