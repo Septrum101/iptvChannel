@@ -7,6 +7,7 @@ import (
 	"golang.org/x/net/ipv4"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	log "github.com/sirupsen/logrus"
@@ -27,6 +28,9 @@ type mcastGroup struct {
 	owner *Udpxy
 	host  string
 	conn  *net.UDPConn
+
+	rxPkts  atomic.Int64 // 收包统计（描点：上游断供诊断）
+	rxBytes atomic.Int64
 
 	mu     sync.Mutex
 	subs   map[chan []byte]struct{}
@@ -103,6 +107,12 @@ func (u *Udpxy) Serve(w http.ResponseWriter, r *http.Request, host, channelName 
 	defer firstPacket.Stop()
 	gotFirst := false
 
+	// 写路径描点：10s 汇总一次写出速率；单次 Write >500ms 告警（TCP 发送缓冲堆积，
+	// 对端收不动——客户端"转圈但服务端看似正常"时定位是哪一侧卡住）
+	var wBytes int64
+	var wSlow, wOps int
+	lastStats := time.Now()
+
 	for {
 		select {
 		case <-ctx.Done():
@@ -110,24 +120,39 @@ func (u *Udpxy) Serve(w http.ResponseWriter, r *http.Request, host, channelName 
 		case <-session.Done():
 			// 同令牌的新播放请求（换台）踢掉了本会话：立即停流。即使旧 TCP
 			// 连接因隧道丢包半死（RST 丢失），也能立刻释放带宽与组播订阅。
+			log.Infof("session %s tok=%d kicked (token switched channel), served %.1fMB", session.ID, tokenID, float64(session.Bytes())/1e6)
 			return
 		case pkt, ok := <-sub:
 			if !ok {
 				// Group died (e.g. upstream left the IPTV network). The
 				// client will report an error and the user can retry.
+				log.Infof("session %s tok=%d: group %s closed underneath, served %.1fMB", session.ID, tokenID, target, float64(session.Bytes())/1e6)
 				return
 			}
 			if !gotFirst {
 				gotFirst = true
 				firstPacket.Stop()
 			}
+			wStart := time.Now()
 			_ = rc.SetWriteDeadline(time.Now().Add(15 * time.Second))
 			if _, err := w.Write(pkt); err != nil {
+				log.Infof("session %s tok=%d write failed after %.1fMB: %v", session.ID, tokenID, float64(session.Bytes())/1e6, err)
 				return
 			}
+			if d := time.Since(wStart); d > 500*time.Millisecond {
+				wSlow++
+				log.Warnf("session %s tok=%d SLOW write %v (TCP backpressure?)", session.ID, tokenID, d)
+			}
+			wOps++
+			wBytes += int64(len(pkt))
 			session.addBytes(int64(len(pkt)))
 			if flusher != nil {
 				flusher.Flush()
+			}
+			if now := time.Now(); now.Sub(lastStats) >= 10*time.Second {
+				log.Infof("session %s tok=%d tx %.2fMB/10s ops=%d slow=%d", session.ID, tokenID, float64(wBytes)/1e6, wOps, wSlow)
+				wBytes, wSlow, wOps = 0, 0, 0
+				lastStats = now
 			}
 		case <-firstPacket.C:
 			log.Warnf("no data from group %s within 10s, dropping client %s", target, clientIP(r))
@@ -164,9 +189,29 @@ func (u *Udpxy) acquire(target string) *mcastGroup {
 	u.groups[target] = g
 	go g.readLoop()
 	go g.membershipKeepalive(addr)
+	go g.rxStats()
 
 	log.Debugf("joined multicast group %s", target)
 	return g
+}
+
+// rxStats reports per-group receive rates every 10s. A zero-packet window is
+// the smoking gun of upstream supply stalls (BRAS/ONT aging) — logged loud.
+func (g *mcastGroup) rxStats() {
+	t := time.NewTicker(10 * time.Second)
+	defer t.Stop()
+	for range t.C {
+		if g.isClosed() {
+			return
+		}
+		pkts := g.rxPkts.Swap(0)
+		bytes := g.rxBytes.Swap(0)
+		if pkts == 0 {
+			log.Warnf("mcast %s: 0 packets in 10s window (upstream stalled?)", g.host)
+		} else {
+			log.Infof("mcast %s: %d pkts %.2fMB/10s", g.host, pkts, float64(bytes)/1e6)
+		}
+	}
 }
 
 func (g *mcastGroup) readLoop() {
@@ -185,6 +230,8 @@ func (g *mcastGroup) readLoop() {
 		}
 
 		payload := stripRTPHeader(buf[:n])
+		g.rxPkts.Add(1)
+		g.rxBytes.Add(int64(n))
 		// Copy: packets outlive this iteration through subscriber buffers.
 		pkt := make([]byte, len(payload))
 		copy(pkt, payload)

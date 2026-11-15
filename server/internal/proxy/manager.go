@@ -6,6 +6,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	log "github.com/sirupsen/logrus"
 )
 
 // SessionKind distinguishes live streams from HLS downloads.
@@ -103,6 +105,7 @@ func (m *Manager) CloseByToken(tokenID int64, kind SessionKind) int {
 	m.mu.RUnlock()
 
 	for _, s := range victims {
+		log.Infof("kick: closing session %s (%s %s) of token %d", s.ID, s.Kind, s.Target, tokenID)
 		s.cancel()
 		m.mu.Lock()
 		delete(m.sessions, s.ID)

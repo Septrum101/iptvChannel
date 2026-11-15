@@ -284,15 +284,17 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit) {
         if (p == null) return@DisposableEffect onDispose {}
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
+                android.util.Log.d("IPTVDBG", "state=$playbackState(${when(playbackState){1->"IDLE";2->"BUFFERING";3->"READY";4->"ENDED";else->"?"}}) ch=${url ?: "-"}")
                 buffering = playbackState == Player.STATE_BUFFERING
                 if (playbackState == Player.STATE_READY) { playerError = null; autoRetries = 0 }
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                // 断流自愈：直播连接被服务端换台踢流/网络抖动断开时自动重连（上限防死循环），
-                // 超限才落错误卡片走手动重试
+                android.util.Log.w("IPTVDBG", "playerError code=${error.errorCodeName} cause=${error.cause?.javaClass?.simpleName}:${error.cause?.message}")
+                // 断流自愈：前 2 次立即快速重连；此后不再立即重连（防 error→重连→error
+                // 循环打爆服务端），由看门狗按退避节奏（12/30/60s）继续自动重连，永不躺平
                 val u: String? = url
-                if (u != null && autoRetries < 5) {
+                if (u != null && autoRetries < 2) {
                     autoRetries++
                     playerError = null
                     PlayerFactory.switchTo(p, u, isLive)
@@ -311,9 +313,11 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit) {
     }
 
     // 播放停滞看门狗：静默断流有两种形态——①BUFFERING 停滞（缓冲圈无限转、服务端已无
-    // 会话）②READY 停滞（画面定格，连 onPlayerError 都不抛）。对 playWhenReady 的流
-    // 监测：播放中须 position 与 buffered 双冻结、缓冲中 buffered 冻结，连续 12 秒才
-    // 强制重连——解码慢（position 停但数据仍在收）不误杀；暂停不监测
+    // 会话）②READY/IDLE 停滞（画面定格，连 onPlayerError 都不抛）。对 playWhenReady 的流
+    // 监测：播放中须 position 与 buffered 双冻结、缓冲中 buffered 冻结才判死——解码慢
+    // （position 停但数据仍在收）不误杀；暂停不监测。
+    // 重连永不放弃但指数退避：连续失败越多重连间隔越长（12s→30s→60s 封顶），READY 清零
+    // ——旧版硬 5 次上限会在弱网窗口后永久躺平（实测宿主网络卡 60s 后恢复、播放器已放弃）
     LaunchedEffect(url) {
         val u = url ?: return@LaunchedEffect
         var stagnant = 0
@@ -326,13 +330,14 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit) {
             val mark = if (p.isPlaying) p.currentPosition else p.bufferedPosition
             val frozen = mark == lastMark && p.bufferedPosition == lastBuf
             stagnant = if (frozen) stagnant + 1 else 0
+            android.util.Log.d("IPTVDBG", "wd tick state=${p.playbackState} playing=${p.isPlaying} pos=${p.currentPosition} buf=${p.bufferedPosition} frozen=$frozen stagnant=$stagnant retries=$autoRetries")
             lastMark = mark
             lastBuf = p.bufferedPosition
-            if (stagnant >= 4) {
-                if (autoRetries < 5) {
-                    autoRetries++
-                    PlayerFactory.switchTo(p, u, isLive)
-                }
+            val threshold = when { autoRetries >= 6 -> 20; autoRetries >= 3 -> 10; else -> 4 }
+            if (stagnant >= threshold) {
+                android.util.Log.w("IPTVDBG", "wd TRIGGER reconnect (frozen ${threshold*3}s) pos=${p.currentPosition} buf=${p.bufferedPosition} retry=$autoRetries")
+                autoRetries++
+                PlayerFactory.switchTo(p, u, isLive)
                 stagnant = 0
             }
         }
