@@ -260,19 +260,28 @@ func (s *Server) v2Now(c echo.Context) error {
 			return echo.NewHTTPError(http.StatusInternalServerError, err)
 		}
 		today := time.Now().Format("2006-01-02")
+		yesterday := time.Now().AddDate(0, 0, -1).Format("2006-01-02")
 		unix := time.Now().Unix()
 		m := make(map[string]nowEntry, len(channels))
 		for _, ch := range channels {
 			if !ch.Enabled {
 				continue
 			}
-			programs, err := s.st.LoadEPG(ch.UUID, today)
-			if err != nil {
-				continue
-			}
-			for _, p := range programs {
-				if p.Start <= unix && unix < p.End {
-					m[ch.UUID] = nowEntry{Name: p.Name, Start: p.Start, End: p.End}
+			found := false
+			// 跨午夜节目（如 23:50-00:30）存在前一天的桶里，今天没命中再查昨天。
+			for _, date := range []string{today, yesterday} {
+				programs, err := s.st.LoadEPG(ch.UUID, date)
+				if err != nil {
+					continue
+				}
+				for _, p := range programs {
+					if p.Start <= unix && unix < p.End {
+						m[ch.UUID] = nowEntry{Name: p.Name, Start: p.Start, End: p.End}
+						found = true
+						break
+					}
+				}
+				if found {
 					break
 				}
 			}
