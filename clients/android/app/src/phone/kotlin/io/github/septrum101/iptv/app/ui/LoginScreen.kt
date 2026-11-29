@@ -23,6 +23,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import io.github.septrum101.iptv.app.AppViewModel
@@ -43,7 +44,9 @@ fun LoginScreen(vm: AppViewModel, onLoggedIn: () -> Unit) {
     ) {
         Icon(Icons.Filled.Tv, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
         Spacer(Modifier.height(12.dp))
-        Text("IPTV Center", style = MaterialTheme.typography.headlineMedium)
+        // Explicit colour: outside a Surface the default content colour is black, i.e. invisible
+        // on the dark window background
+        Text("IPTV Center", style = MaterialTheme.typography.headlineMedium, color = Color.White)
         Spacer(Modifier.height(32.dp))
 
         OutlinedTextField(

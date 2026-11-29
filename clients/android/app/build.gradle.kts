@@ -15,6 +15,17 @@ android {
         versionName = "1.0.0"
     }
 
+    // Phone and TV ship as separate APKs cut from one code base: what both share
+    // lives in src/main, each flavor adds only its own entry activity and
+    // interaction layer (src/phone, src/tv). Both keep the applicationId from
+    // defaultConfig, so either APK upgrades an existing install in place and the
+    // stored pairing survives.
+    flavorDimensions += "device"
+    productFlavors {
+        create("phone") { dimension = "device" }
+        create("tv") { dimension = "device" }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false

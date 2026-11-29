@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- themed-icon mask (Android 13+): the play mark alone -->
+    <path android:pathData="M43.12,30.608 L75.12,50.608 A4,4 0 0 1 75.12,57.392 L43.12,77.392 A4,4 0 0 1 37,74 L37,34 A4,4 0 0 1 43.12,30.608 Z"
+        android:fillColor="#FFFFFFFF"/>
+</vector>

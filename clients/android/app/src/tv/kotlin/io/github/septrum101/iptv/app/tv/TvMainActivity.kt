@@ -16,7 +16,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.septrum101.iptv.app.AppViewModel
-import io.github.septrum101.iptv.app.ui.IptvTheme
 
 /**
  * TV 入口（LEANBACK_LAUNCHER）。与手机端共 用 AppViewModel/:core 与同一套播放器 UI，
@@ -28,7 +27,7 @@ class TvMainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            IptvTheme {
+            TvTheme {
                 val vm: AppViewModel = viewModel()
                 val settings by vm.settings
 
@@ -54,7 +53,7 @@ class TvMainActivity : ComponentActivity() {
                                     channelsState.firstOrNull { it.uuid == target }?.let { vm.play(it) }
                                 }
                             }
-                            TvPlayerScreen(vm)
+                            TvPlayerScreen(vm, onLogout = { inPlayer = false })
                         }
                     }
                 }

@@ -25,25 +25,18 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BatteryFull
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -59,7 +52,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -74,11 +66,8 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -93,6 +82,9 @@ import androidx.media3.ui.PlayerView
 import io.github.septrum101.iptv.app.AppViewModel
 import io.github.septrum101.iptv.app.ui.ChannelPanel
 import io.github.septrum101.iptv.app.ui.FadeOverlay
+import io.github.septrum101.iptv.app.ui.Scrubber
+import io.github.septrum101.iptv.app.ui.SettingsPanel
+import io.github.septrum101.iptv.app.ui.formatPlaybackMs
 import io.github.septrum101.iptv.core.PlayerFactory
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -111,7 +103,7 @@ import java.util.Locale
  *  - BACK：收面板 > 回直播 > 退出确认
  */
 @Composable
-fun TvPlayerScreen(vm: AppViewModel) {
+fun TvPlayerScreen(vm: AppViewModel, onLogout: () -> Unit) {
     val context = LocalContext.current
     val view = LocalView.current
 
@@ -163,7 +155,7 @@ fun TvPlayerScreen(vm: AppViewModel) {
         AlertDialog(
             onDismissRequest = { showExitConfirm = false },
             title = { Text("退出应用") },
-            text = { Text("确定退出 IPTV Center 吗？将结束播放并清理进程。") },
+            text = { Text("确定退出 IPTV Center 吗？") },
             confirmButton = {
                 TextButton(onClick = {
                     (context as? Activity)?.finishAffinity()
@@ -193,8 +185,14 @@ fun TvPlayerScreen(vm: AppViewModel) {
     var speedActive by remember { mutableStateOf(false) }
     var autoRetries by remember { mutableStateOf(0) } // 断流自愈次数（READY 后清零）
     var epgFocusThisOpen by remember { mutableStateOf(false) } // 菜单键开的本次面板会话聚焦节目单
+    var leftEdgeFocused by remember { mutableStateOf(false) } // 焦点已在频道面板最左列（分类列）
+    var panelFocused by remember { mutableStateOf(true) } // 焦点在面板内（兜底：行消失致丢焦时为 false）
+    var settingsFocusedNow by remember { mutableStateOf(false) } // 焦点在右下角设置按钮（兜底判定的排除项）
+    var leftCloseArmed by remember { mutableStateOf(false) } // 左键刚关掉面板：吞同一按键的 KeyUp
+    var rightEdgeFocused by remember { mutableStateOf(false) } // 焦点已在频道面板最右列（日期列）
+    var rightOpenArmed by remember { mutableStateOf(false) } // 右键刚跳设置：吞同一按键的 KeyUp
     val rootFocus = remember { FocusRequester() }
-    val settingsFocus = remember { FocusRequester() } // 右下角设置按钮：面板日期列按右键直达
+    val settingsFocus = remember { FocusRequester() } // 右下角设置按钮：设置面板收起后焦点收回
     val scope = rememberCoroutineScope()
 
     // 频道号直选：已输数字 + 超时/确认
@@ -204,9 +202,8 @@ fun TvPlayerScreen(vm: AppViewModel) {
     var okSpeedJob by remember { mutableStateOf<Job?>(null) }
     var okTimerActive by remember { mutableStateOf(false) }
 
-    LaunchedEffect(channel?.uuid) {
-        channel?.let { vm.loadEpg(it.uuid, null) }
-    }
+    // The schedule is loaded by EpgContent alone: the panel is always composed, so that one effect
+    // covers zapping, picking a channel and cold start. A second load here only duplicated requests.
 
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { player?.pause() }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { player?.play() }
@@ -281,13 +278,21 @@ fun TvPlayerScreen(vm: AppViewModel) {
         }
     }
 
-    // 回看进度条
+    // 回看进度条 + 时间标签（已播/总时长）
+    var catchupPosMs by remember { mutableStateOf(0L) }
+    var catchupDurMs by remember { mutableStateOf(0L) }
     LaunchedEffect(isLive, url) {
         catchupProgress = 0f
+        catchupPosMs = 0L
+        catchupDurMs = 0L
         while (!isLive) {
             val p = player
-            if (p != null && p.duration > 0) {
-                catchupProgress = (p.currentPosition.toFloat() / p.duration).coerceIn(0f, 1f)
+            if (p != null) {
+                catchupPosMs = p.currentPosition
+                if (p.duration > 0) { // 上游缺 ENDLIST 时 duration 不解析（服务端已补 ENDLIST 修复），位置时间照走
+                    catchupProgress = (p.currentPosition.toFloat() / p.duration).coerceIn(0f, 1f)
+                    catchupDurMs = p.duration
+                }
             }
             delay(1000)
         }
@@ -306,6 +311,15 @@ fun TvPlayerScreen(vm: AppViewModel) {
 
     // 面板收起后把焦点收回根节点（面板里的行会持有焦点，不收回则菜单/OK 失灵）
     LaunchedEffect(panelOpen) { if (!panelOpen) rootFocus.requestFocus() }
+
+    // 设置面板收起后焦点收回右下角设置按钮（面板内行持有焦点，不收回则 OK 会误触已滑出的行；
+    // 频道面板此时滑回原位，Left 回日期列、OK 重开设置，形成闭环）
+    LaunchedEffect(showSettings) {
+        if (!showSettings && panelOpen) {
+            delay(250)
+            runCatching { settingsFocus.requestFocus() }
+        }
+    }
 
     fun tryNumChannel(confirm: Boolean) {
         val input = numInput
@@ -336,18 +350,40 @@ fun TvPlayerScreen(vm: AppViewModel) {
         epgFocusThisOpen = focusEpg
     }
 
+    // Hide the panel: the focus moves to the root first, while the rows are still focusable.
+    // Otherwise Compose hops it across the rows as they lose focusability one by one, and every
+    // hop overwrites the row the cursor really left (the panel re-opens on that row).
+    fun closePanel(showControls: Boolean = false) {
+        runCatching { rootFocus.requestFocus() }
+        panelOpen = false
+        controlsVisible = showControls
+        epgFocusThisOpen = false
+    }
+
     BackHandler {
         when {
-            panelOpen -> { panelOpen = false; controlsVisible = false; epgFocusThisOpen = false }
+            showSettings -> showSettings = false
+            panelOpen -> closePanel()
             !isLive -> vm.backToLive()
             else -> showExitConfirm = true
+        }
+    }
+
+    // 回看 seek（左右键 ±10s）：目标位置中央短显
+    var seekHint by remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(seekHint) {
+        if (seekHint != null) {
+            delay(1200)
+            seekHint = null
         }
     }
 
     fun seek(deltaMs: Long) {
         val p = player ?: return
         if (p.duration <= 0) return
-        p.seekTo((p.currentPosition + deltaMs).coerceIn(0, p.duration - 500))
+        val target = (p.currentPosition + deltaMs).coerceIn(0, p.duration - 500)
+        p.seekTo(target)
+        seekHint = target
     }
 
     fun retry() {
@@ -401,15 +437,20 @@ fun TvPlayerScreen(vm: AppViewModel) {
                         // Esc 可直达。真机遥控器无此二键，无副作用）----
                         e.type == KeyEventType.KeyUp && (e.key == Key.Escape || e.key == Key.Backspace) -> {
                             when {
-                                panelOpen -> { panelOpen = false; controlsVisible = false; epgFocusThisOpen = false }
+                                showSettings -> showSettings = false
+                                panelOpen -> closePanel()
                                 !isLive -> vm.backToLive()
                                 else -> showExitConfirm = true
                             }
                             true
                         }
-                        // ---- 菜单/F2：开面板并聚焦节目单；已开则收起（点外收起的等价物）----
+                        // ---- 菜单/F2：设置面板开=收设置；面板开=收面板；否则开面板并聚焦节目单 ----
                         e.type == KeyEventType.KeyUp && (e.key == Key.Menu || e.key == Key.F2 || e.key == Key.PageUp) -> {
-                            if (panelOpen) { panelOpen = false; controlsVisible = false; epgFocusThisOpen = false } else openPanel(focusEpg = true)
+                            when {
+                                showSettings -> showSettings = false
+                                panelOpen -> closePanel()
+                                else -> openPanel(focusEpg = true)
+                            }
                             true
                         }
                         // ---- 上/下：面板关=换台；面板开=放行导航 ----
@@ -418,10 +459,56 @@ fun TvPlayerScreen(vm: AppViewModel) {
                             if (numInput.isEmpty()) vm.playNeighbor(if (e.key == Key.DirectionDown) 1 else -1)
                             true
                         }
-                        // ---- 左/右：回看 seek；面板关才响应 ----
+                        // ---- 右键：面板关=开面板（与 OK 同义；频道号输入中不抢）----
+                        e.type == KeyEventType.KeyUp && !panelOpen && numInput.isEmpty() &&
+                            e.key == Key.DirectionRight -> {
+                            openPanel(focusEpg = false)
+                            true
+                        }
+                        // ---- 左键·面板开：焦点已在最左列（分类列）=收面板 ----
+                        // 必须在 KeyDown 拦截：方向键的焦点移动发生在 KeyDown，
+                        // 若等 KeyUp 判定，焦点已在本帧移入分类列，一次按键会变成"移动+关闭"
+                        e.type == KeyEventType.KeyDown && panelOpen && leftEdgeFocused &&
+                            e.key == Key.DirectionLeft -> {
+                            closePanel()
+                            leftCloseArmed = true
+                            true
+                        }
+                        // 同一按键的 KeyUp：面板刚被左键关掉，吞掉（否则回看中会误触 seek -10s）
+                        e.type == KeyEventType.KeyUp && leftCloseArmed &&
+                            e.key == Key.DirectionLeft -> {
+                            leftCloseArmed = false
+                            true
+                        }
+                        // ---- 方向键·面板开·兜底：焦点不在面板内（开面板时列表空、焦点行消失等
+                        // 丢焦场景）且不在设置按钮上=焦点已丢，任意方向键收面板救回（重开即恢复）----
+                        e.type == KeyEventType.KeyDown && panelOpen && !showSettings &&
+                            !panelFocused && !settingsFocusedNow && (
+                            e.key == Key.DirectionLeft || e.key == Key.DirectionUp ||
+                                e.key == Key.DirectionDown) -> {
+                            closePanel()
+                            if (e.key == Key.DirectionLeft) leftCloseArmed = true // 吞同键 KeyUp 防回看误 seek
+                            true
+                        }
+                        // ---- 右键·面板开：焦点已在最右列（日期列）=焦点跳到设置按钮 ----
+                        // （不直接打开——焦点到按钮，OK 再进；必须 KeyDown 判定防穿透；
+                        //  官方 focusProperties 出口在此 Compose 版本不生效，见 Panels.kt 注释）
+                        e.type == KeyEventType.KeyDown && panelOpen && !showSettings &&
+                            rightEdgeFocused && e.key == Key.DirectionRight -> {
+                            runCatching { settingsFocus.requestFocus() }
+                            rightOpenArmed = true
+                            true
+                        }
+                        // 同一按键的 KeyUp：吞掉（防误触日期行点击等）
+                        e.type == KeyEventType.KeyUp && rightOpenArmed &&
+                            e.key == Key.DirectionRight -> {
+                            rightOpenArmed = false
+                            true
+                        }
+                        // ---- 左键：回看退后 seek（前进交给长按 OK 2 倍速；右键已让位开面板）----
                         e.type == KeyEventType.KeyUp && !panelOpen && !isLive &&
-                            (e.key == Key.DirectionLeft || e.key == Key.DirectionRight) -> {
-                            seek(if (e.key == Key.DirectionRight) 10_000 else -10_000)
+                            e.key == Key.DirectionLeft -> {
+                            seek(-10_000)
                             true
                         }
                         // ---- 数字键：频道号直选（面板关时）----
@@ -468,7 +555,9 @@ fun TvPlayerScreen(vm: AppViewModel) {
             )
 
             // 缓冲中：频道名 + 加载动画，避免纯黑屏
-            if (buffering && playerError == null && url != null) {
+            // Hidden while the settings panel is open: on the 960dp-wide canvas the panel's left
+            // edge would cover this centred indicator (same rule as the bottom control bar)
+            if (buffering && playerError == null && url != null && !showSettings) {
                 Box(
                     Modifier.fillMaxSize().background(Color(0x66000000)),
                     contentAlignment = Alignment.Center,
@@ -479,6 +568,33 @@ fun TvPlayerScreen(vm: AppViewModel) {
                         Text(channel?.name ?: "", color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                         Spacer(Modifier.height(4.dp))
                         Text("正在缓冲…", color = Color.White.copy(alpha = 0.6f), style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+
+            // 回看 seek 中央时间指示（左右键 ±10s 后短显 1.2s）
+            if (seekHint != null && !isLive) {
+                Surface(
+                    color = Color(0xCC101014),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.align(Alignment.Center),
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.padding(horizontal = 28.dp, vertical = 14.dp),
+                    ) {
+                        Text(
+                            formatPlaybackMs(seekHint ?: 0),
+                            color = Color.White,
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "共 ${formatPlaybackMs(catchupDurMs)}",
+                            color = Color.White.copy(alpha = 0.5f),
+                            style = MaterialTheme.typography.labelMedium,
+                        )
                     }
                 }
             }
@@ -518,7 +634,9 @@ fun TvPlayerScreen(vm: AppViewModel) {
             }
 
             // 错误态
-            if (playerError != null) {
+            // Hidden while the settings panel is open: the panel would cover the right half of this
+            // centred card, including its buttons
+            if (playerError != null && !showSettings) {
                 Surface(
                     color = Color(0xCC101014),
                     shape = RoundedCornerShape(12.dp),
@@ -619,123 +737,27 @@ fun TvPlayerScreen(vm: AppViewModel) {
                 }
             }
 
-            // 右下角：设置（仅频道面板打开时显示；日期列按右键直达——tvExitRight）
+            // 右下角：设置（频道面板开且设置面板未开时显示；日期列按右键直达——tvExitRight）
             FadeOverlay(
-                visible = panelOpen,
+                visible = panelOpen && !showSettings,
                 modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 16.dp),
             ) {
-                var settingsFocused by remember { mutableStateOf(false) }
                 Surface(
                     onClick = { showSettings = true },
                     // 焦点高亮：右键跳过来时用户能看见焦点在哪
-                    color = if (settingsFocused) MaterialTheme.colorScheme.primary.copy(alpha = 0.35f) else Color(0x66000000),
+                    color = if (settingsFocusedNow) MaterialTheme.colorScheme.primary.copy(alpha = 0.35f) else Color(0x66000000),
                     shape = RoundedCornerShape(50),
                     modifier = Modifier
                         .focusRequester(settingsFocus)
-                        .onFocusChanged { settingsFocused = it.isFocused },
+                        .onFocusChanged { settingsFocusedNow = it.isFocused },
                 ) {
                     Icon(Icons.Filled.Settings, "设置", tint = Color.White, modifier = Modifier.padding(8.dp).size(18.dp))
                 }
             }
 
-            // 设置弹窗：深色卡片式（连接 / 显示；TV 是被配对方，无生成配对码）
-            if (showSettings) {
-                var serverInput by remember { mutableStateOf(vm.settings.value.serverUrl) }
-                var tokenInput by remember { mutableStateOf(vm.settings.value.token) }
-                var tokenVisible by remember { mutableStateOf(false) }
-                var clockToggle by remember { mutableStateOf(showClock) }
-                var batteryToggle by remember { mutableStateOf(showBattery) }
-                LaunchedEffect(serverInput, tokenInput) {
-                    kotlinx.coroutines.delay(800)
-                    val cur = vm.settings.value
-                    if (serverInput.isNotBlank() && tokenInput.isNotBlank() &&
-                        (serverInput.trim() != cur.serverUrl || tokenInput.trim() != cur.token)
-                    ) {
-                        vm.saveConnection(serverInput, tokenInput)
-                    }
-                }
-                androidx.compose.ui.window.Dialog(onDismissRequest = { showSettings = false }) {
-                    Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = Color(0xF21C1C24),
-                        modifier = Modifier
-                            .width(380.dp)
-                            // Dialog 是独立窗口：Del/Escape 关窗（主窗口的返回映射到不了这里）
-                            .onPreviewKeyEvent { e ->
-                                if (e.type == KeyEventType.KeyUp &&
-                                    (e.key == Key.Backspace || e.key == Key.Escape)
-                                ) { showSettings = false; true } else false
-                            },
-                    ) {
-                        Column(
-                            Modifier
-                                .verticalScroll(rememberScrollState())
-                                .padding(horizontal = 22.dp, vertical = 16.dp),
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Filled.Settings, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text("设置", color = Color.White, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                                var closeFocused by remember { mutableStateOf(false) }
-                                androidx.compose.material3.IconButton(
-                                    onClick = { showSettings = false },
-                                    modifier = Modifier
-                                        .onFocusChanged { closeFocused = it.isFocused }
-                                        .background(
-                                            if (closeFocused) MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
-                                            else Color.Transparent,
-                                            RoundedCornerShape(50),
-                                        ),
-                                ) {
-                                    Icon(Icons.Filled.Close, "关闭", tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(18.dp))
-                                }
-                            }
-                            Spacer(Modifier.height(10.dp))
-
-                            Text("连接", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Medium)
-                            Spacer(Modifier.height(8.dp))
-                            // TV 只读展示（连接由配对码管理；TextField 会吃掉方向键焦点，
-                            // 导致后面的开关行方向键不可达）
-                            val serverDisplay = vm.settings.value.serverUrl.ifBlank { "未配置" }
-                            Text(
-                                "服务器  $serverDisplay",
-                                color = Color.White.copy(alpha = 0.7f),
-                                style = MaterialTheme.typography.bodySmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                "令牌由配对时自动配置",
-                                color = Color.White.copy(alpha = 0.5f),
-                                style = MaterialTheme.typography.labelSmall,
-                            )
-                            Spacer(Modifier.height(14.dp))
-
-                            Text("显示", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Medium)
-                            Spacer(Modifier.height(4.dp))
-                            // TV：整行可聚焦（焦点高亮），Enter/点击切换；Switch 只作状态显示
-                            TvSettingSwitchRow(
-                                icon = { Icon(Icons.Filled.Schedule, null, tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(14.dp)) },
-                                label = "24 小时时间",
-                                checked = clockToggle,
-                                onToggle = { clockToggle = it; vm.saveDisplay(it, batteryToggle) },
-                                initialFocus = true,
-                            )
-                            TvSettingSwitchRow(
-                                icon = { Icon(Icons.Filled.BatteryFull, null, tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(14.dp)) },
-                                label = "电量",
-                                checked = batteryToggle,
-                                onToggle = { batteryToggle = it; vm.saveDisplay(clockToggle, it) },
-                            )
-                        }
-                    }
-                }
-            }
-
-            // ---- 底部叠加层：回看进度 + 回到直播 ----
+            // ---- 底部叠加层：回看进度 + 回到直播（全宽贴底；设置面板打开时隐藏）----
             FadeOverlay(
-                visible = controlsVisible,
+                visible = controlsVisible && !showSettings,
                 modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
             ) {
                 Column(
@@ -744,10 +766,30 @@ fun TvPlayerScreen(vm: AppViewModel) {
                         .padding(horizontal = 12.dp, vertical = 8.dp),
                 ) {
                     if (!isLive) {
-                        LinearProgressIndicator(
-                            progress = { catchupProgress },
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-                        )
+                        ) {
+                            Text(
+                                formatPlaybackMs(catchupPosMs),
+                                color = Color.White.copy(alpha = 0.85f),
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            // 与手机端同款进度条（TV 无触摸，拖动/点按回调空置；seek 走左右键）
+                            Scrubber(
+                                fraction = catchupProgress,
+                                onScrub = {},
+                                onScrubEnd = {},
+                                modifier = Modifier.weight(1f),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                formatPlaybackMs(catchupDurMs),
+                                color = Color.White.copy(alpha = 0.7f),
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        }
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Spacer(Modifier.weight(1f))
@@ -763,16 +805,24 @@ fun TvPlayerScreen(vm: AppViewModel) {
         }
 
         // ---- 左侧：频道面板（共享 ChannelPanel，常驻组合滑出动画）----
+        // 设置面板打开时频道面板暂避滑出，关闭后滑回原位（panelOpen 状态保留）。
+        // 回看时底部控制条有进度/回到直播：面板底部抬升让出全宽（同 220ms 节奏）
         val slideOut by androidx.compose.animation.core.animateFloatAsState(
-            targetValue = if (panelOpen) 0f else 1f,
+            targetValue = if (panelOpen && !showSettings) 0f else 1f,
             animationSpec = androidx.compose.animation.core.tween(220),
             label = "panelSlide",
+        )
+        val panelLift by androidx.compose.animation.core.animateDpAsState(
+            targetValue = if (panelOpen && !isLive) 76.dp else 0.dp, // 底部控制条高度
+            animationSpec = androidx.compose.animation.core.tween(220),
+            label = "panelLift",
         )
         Box(
             modifier = Modifier
                 .align(Alignment.CenterStart)
                 .fillMaxHeight()
                 .padding(start = 44.dp)
+                .padding(bottom = panelLift)
                 .graphicsLayer {
                     translationX = -(size.width + 100f) * slideOut
                     alpha = 1f - slideOut
@@ -784,79 +834,31 @@ fun TvPlayerScreen(vm: AppViewModel) {
                 panelOpen = panelOpen,
                 epgPrograms = epg?.programs ?: emptyList(),
                 onPlayChannel = { /* 保持面板打开便于连续换台（与手机端一致） */ },
-                onPlayCatchup = { vm.playCatchup(it); panelOpen = false; controlsVisible = true },
+                onPlayCatchup = { vm.playCatchup(it); closePanel(showControls = true) },
                 tvMode = true,
                 tvFocusEpg = epgFocusThisOpen,
-                tvExitRight = settingsFocus,
+                tvInteractive = panelOpen && !showSettings,
+                tvLeftEdgeFocused = { leftEdgeFocused = it },
+                tvPanelFocused = { panelFocused = it },
+                tvRightEdgeFocused = { rightEdgeFocused = it },
             )
         }
+
+        // ---- 右侧：设置面板（共享 SettingsPanel，tvMode；TV 无触摸遮罩，Back/菜单键收起）----
+        SettingsPanel(
+            vm = vm,
+            open = showSettings,
+            tvMode = true,
+            onClose = { showSettings = false },
+            onLogout = onLogout,
+            modifier = Modifier.align(Alignment.CenterEnd),
+        )
     }
 }
 
-/** 遥控器数字键 → 字符映射。 */
-private val digitKeys = mapOf(
+/** 遥控器数字键 → 字符映射（TvLoginScreen 复用）。 */
+internal val digitKeys = mapOf(
     Key.Zero to '0', Key.One to '1', Key.Two to '2', Key.Three to '3', Key.Four to '4',
     Key.Five to '5', Key.Six to '6', Key.Seven to '7', Key.Eight to '8', Key.Nine to '9',
 )
 
-
-/** TV 设置弹窗的开关行：整行可聚焦（焦点高亮背景），Enter/点击切换。 */
-@Composable
-private fun TvSettingSwitchRow(
-    icon: @Composable () -> Unit,
-    label: String,
-    checked: Boolean,
-    onToggle: (Boolean) -> Unit,
-    initialFocus: Boolean = false,
-) {
-    val rowFocus = remember { FocusRequester() }
-    // 弹窗打开后初始焦点稳定落在第一行（Dialog 初始焦点不定，导致步数导航不稳）
-    LaunchedEffect(Unit) {
-        if (initialFocus) {
-            kotlinx.coroutines.delay(250)
-            runCatching { rowFocus.requestFocus() }
-        }
-    }
-    var focused by remember { mutableStateOf(false) }
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
-            .background(if (focused) MaterialTheme.colorScheme.primary.copy(alpha = 0.15f) else Color.Transparent)
-            .onFocusChanged { focused = it.isFocused }
-            .then(if (initialFocus) Modifier.focusRequester(rowFocus) else Modifier)
-            // 显式按键处理（clickable 的内置键盘触发在 Dialog 内不可靠）
-            .focusable()
-            .onPreviewKeyEvent { e ->
-                val isOk = e.key == Key.DirectionCenter || e.key == Key.Enter
-                when {
-                    e.type == KeyEventType.KeyDown && isOk -> true
-                    e.type == KeyEventType.KeyUp && isOk -> { onToggle(!checked); true }
-                    else -> false
-                }
-            }
-            .padding(horizontal = 6.dp, vertical = 4.dp),
-    ) {
-        icon()
-        Spacer(Modifier.width(8.dp))
-        Text(label, color = Color.White, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-        // 自绘开关指示（M3 Switch 自身可聚焦会吞 Enter，交互统一由行处理）
-        Box(
-            modifier = Modifier
-                .width(40.dp)
-                .height(22.dp)
-                .clip(RoundedCornerShape(11.dp))
-                .background(if (checked) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.15f)),
-            contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart,
-        ) {
-            Box(
-                modifier = Modifier
-                    .padding(horizontal = 2.dp)
-                    .size(18.dp)
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(Color.White),
-            )
-        }
-    }
-}

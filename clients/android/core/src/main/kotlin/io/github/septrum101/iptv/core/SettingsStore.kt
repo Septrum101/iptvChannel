@@ -53,6 +53,16 @@ class SettingsStore(private val context: Context) {
         }
     }
 
+    /** 只清连接配置（服务器/令牌/上次频道），保留显示偏好（时钟/电量）。
+     *  keepServer=true 时保留服务器地址——TV 解绑重配对时免于用 D-pad 重输 URL。 */
+    suspend fun clearCredentials(keepServer: Boolean = false) {
+        context.dataStore.edit { p ->
+            if (!keepServer) p.remove(KEY_SERVER)
+            p.remove(KEY_TOKEN)
+            p.remove(KEY_LAST_CHANNEL)
+        }
+    }
+
     suspend fun lastChannel(): String? = context.dataStore.data.first()[KEY_LAST_CHANNEL]
 
     suspend fun saveLastChannel(uuid: String) {

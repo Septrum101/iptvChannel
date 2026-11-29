@@ -2,6 +2,10 @@ package io.github.septrum101.iptv.core
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import retrofit2.HttpException
+
+/** The server rejected the pairing code itself (unknown/expired/used). */
+class InvalidPairingCodeException : Exception("配对码无效或已过期")
 
 /**
  * Single repository shared by the mobile and TV apps. Configure once after
@@ -13,7 +17,13 @@ class IptvRepository {
 
     val configured: Boolean get() = api != null && token.isNotBlank()
 
+    /** 空配置视为"未配置"：重置仓库（退出登录用），避免拿旧令牌继续发请求。 */
     fun configure(serverUrl: String, token: String) {
+        if (serverUrl.isBlank() || token.isBlank()) {
+            this.api = null
+            this.token = ""
+            return
+        }
         this.api = IptvApi.create(serverUrl)
         this.token = token
     }
@@ -60,9 +70,19 @@ class IptvRepository {
     suspend fun tvCode(): Result<TvCodeResp> =
         runCatching { requireApi().tvCode(token) }
 
-    /** 兑换电视配对码；serverUrl 单独传入，电视端尚未 configure 时也可调用。 */
+    /** 兑换电视配对码；serverUrl 单独传入，电视端尚未 configure 时也可调用。
+     *  Scheme-less input gets http:// prefixed so Retrofit's baseUrl doesn't throw.
+     *  HTTP 404 (code rejected) is surfaced as [InvalidPairingCodeException] so callers
+     *  can tell "wrong code" from connectivity failures. */
     suspend fun redeem(serverUrl: String, code: String): Result<RedeemResp> =
-        runCatching { IptvApi.create(serverUrl).redeem(RedeemReq(code)) }
+        runCatching {
+            val base = serverUrl.trim().let { if (it.startsWith("http")) it else "http://$it" }
+            try {
+                IptvApi.create(base).redeem(RedeemReq(code))
+            } catch (e: HttpException) {
+                if (e.code() == 404) throw InvalidPairingCodeException() else throw e
+            }
+        }
 
     suspend fun epg(uuid: String, date: String? = null): Result<EpgResp> =
         withContext(Dispatchers.IO) {

@@ -76,6 +76,9 @@ class MainActivity : ComponentActivity() {
                                 // 播放器即主页：返回箭头退到后台（保进程，下次秒开）
                                 activity?.moveTaskToBack(true)
                             },
+                            onLogout = {
+                                nav.navigate("login") { popUpTo(0) { inclusive = true } }
+                            },
                         )
                     }
                 }

@@ -4,7 +4,4 @@
         <item name="android:windowBackground">#FF101014</item>
         <item name="android:statusBarColor">#FF101014</item>
     </style>
-    <style name="Theme.Iptv.Tv" parent="android:Theme.Black.NoTitleBar">
-        <item name="android:windowBackground">#FF000000</item>
-    </style>
 </resources>

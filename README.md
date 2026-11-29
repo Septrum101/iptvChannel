@@ -48,7 +48,7 @@ server/               Go 服务端（echo + SQLite + 内嵌前端）
   internal/proxy/     udpxy 组播代理 + HLS 回看代理 + 会话统计
   internal/server/    v2 客户端 API / admin API / 流媒体端点
   web/                Ant Design 管理后台（Vite + React + antd 5）
-clients/android/      Android 客户端（:core 共享 + :app 手机 + :tv 电视）
+clients/android/      Android 客户端（:core 共享 + :app，phone / tv 两个 flavor 各出一个 APK）
 clients/harmony/      鸿蒙客户端（预留）
 ```
 
@@ -64,8 +64,8 @@ cd web && npm install && npm run dev  # 代理到 127.0.0.1:8888
 
 # Android 客户端
 cd clients/android
-./gradlew :app:assembleDebug          # 手机端 APK
-./gradlew :tv:assembleDebug           # TV 端 APK
+./gradlew :app:assemblePhoneDebug     # 手机端 APK
+./gradlew :app:assembleTvDebug        # TV 端 APK
 ```
 
 ## 上游说明

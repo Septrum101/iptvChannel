@@ -25,6 +25,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -38,6 +39,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -53,8 +55,6 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.AlertDialog
@@ -63,11 +63,9 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
@@ -87,7 +85,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -95,11 +92,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -125,9 +119,9 @@ import java.util.Date
 import java.util.Locale
 
 
-/** 全屏播放页：自绘控制层 + 频道/节目单侧栏。 */
+/** 全屏播放页：自绘控制层 + 频道/节目单侧栏 + 设置面板。 */
 @Composable
-fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit) {
+fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit, onLogout: () -> Unit) {
     val context = LocalContext.current
     DisposableEffect(Unit) {
         val activity = context as? Activity
@@ -208,7 +202,7 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit) {
         AlertDialog(
             onDismissRequest = { showExitConfirm = false },
             title = { Text("退出应用") },
-            text = { Text("确定退出 IPTV Center 吗？将结束播放并清理进程。") },
+            text = { Text("确定退出 IPTV Center 吗？") },
             confirmButton = {
                 TextButton(onClick = {
                     (context as? Activity)?.finishAffinity()
@@ -229,17 +223,6 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit) {
     val showClock = vm.settings.value.showClock
     val showBattery = vm.settings.value.showBattery
 
-    // 电视配对码：生成后大字展示并倒计时
-    var tvCode by remember { mutableStateOf<String?>(null) }
-    var tvCodeLeft by remember { mutableIntStateOf(0) }
-    var tvCodeErr by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(tvCode) {
-        while (tvCodeLeft > 0) {
-            delay(1_000)
-            tvCodeLeft -= 1
-            if (tvCodeLeft <= 0) tvCode = null
-        }
-    }
     val url by vm.playUrl
     val channel by vm.currentChannel
     val epg by vm.epg.collectAsState()
@@ -343,13 +326,24 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit) {
         }
     }
 
-    // 回看进度条
+    // 回看进度条 + 时间标签（已播/总时长）
+    var catchupPosMs by remember { mutableStateOf(0L) }
+    var catchupDurMs by remember { mutableStateOf(0L) }
+    // 进度条拖动：拖动中显示中央时间指示，松手 seek
+    var scrubbing by remember { mutableStateOf(false) }
+    var scrubMs by remember { mutableStateOf(0L) }
     LaunchedEffect(isLive, url) {
         catchupProgress = 0f
+        catchupPosMs = 0L
+        catchupDurMs = 0L
         while (!isLive) {
             val p = player
-            if (p != null && p.duration > 0) {
-                catchupProgress = (p.currentPosition.toFloat() / p.duration).coerceIn(0f, 1f)
+            if (p != null) {
+                catchupPosMs = p.currentPosition
+                if (p.duration > 0) { // 上游缺 ENDLIST 时 duration 不解析（服务端已补 ENDLIST 修复），位置时间照走
+                    catchupProgress = (p.currentPosition.toFloat() / p.duration).coerceIn(0f, 1f)
+                    catchupDurMs = p.duration
+                }
             }
             delay(1000)
         }
@@ -361,9 +355,9 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit) {
         holdHandled = false
     }
 
-    // 控制层 4 秒自动隐藏（锁定时也隐藏）
-    LaunchedEffect(controlsVisible, playerError, buffering, panelOpen, uiLocked) {
-        if (controlsVisible && playerError == null && !buffering && !panelOpen && !uiLocked) {
+    // 控制层 4 秒自动隐藏（锁定时也隐藏；拖动进度条期间不隐藏）
+    LaunchedEffect(controlsVisible, playerError, buffering, panelOpen, uiLocked, scrubbing) {
+        if (controlsVisible && playerError == null && !buffering && !panelOpen && !uiLocked && !scrubbing) {
             delay(4000)
             controlsVisible = false
         }
@@ -372,6 +366,7 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit) {
     BackHandler {
         when {
             uiLocked -> uiLocked = false
+            showSettings -> showSettings = false
             panelOpen -> panelOpen = false
             !isLive -> vm.backToLive()
             else -> showExitConfirm = true
@@ -516,15 +511,42 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit) {
                                     .clip(RoundedCornerShape(3.dp))
                                     .background(Color.White.copy(alpha = 0.2f)),
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth(pct)
-                                        .fillMaxHeight()
-                                        .background(MaterialTheme.colorScheme.primary),
-                                )
-                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(pct)
+                                    .fillMaxHeight()
+                                    .background(MaterialTheme.colorScheme.primary),
+                            )
                         }
                     }
+                }
+
+                // 拖动回看进度：中央时间指示（与音量/亮度手势指示同语言）
+                if (scrubbing && catchupDurMs > 0) {
+                    Surface(
+                        color = Color(0xCC101014),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.align(Alignment.Center),
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.padding(horizontal = 28.dp, vertical = 14.dp),
+                        ) {
+                            Text(
+                                formatPlaybackMs(scrubMs),
+                                color = Color.White,
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                "共 ${formatPlaybackMs(catchupDurMs)}",
+                                color = Color.White.copy(alpha = 0.5f),
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                        }
+                    }
+                }
                 }
 
                 // 缓冲中：频道名 + 加载动画，避免纯黑屏
@@ -659,239 +681,91 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit) {
                     }
                 }
 
-                // 右上角常驻：单色电量（可关）+ 24h 时钟（可关）
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .statusBarsPadding()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                // Top-right column. The battery (optional) and 24h clock (optional) are always there;
+                // one slot below them holds the lock control: "settings + lock" while the channel
+                // panel is open, and the unlock button a tap brings up while locked — same place
+                // either way. Bottom-right is the playback bar's: there these sat on top of the
+                // catch-up bar's "back to live" button.
+                // Material3 gives a clickable surface a touch target of at least this size; the 34dp
+                // circle is centred inside it, so the rows below give up that inset at the end to
+                // put the circle's edge where the clock's text edge is
+                val buttonTouchInset = ((LocalMinimumInteractiveComponentSize.current - 34.dp) / 2).coerceAtLeast(0.dp)
+                Column(
+                    modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding(),
+                    horizontalAlignment = Alignment.End,
                 ) {
-                    if (showBattery && batteryPct >= 0) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Filled.BatteryFull, null, tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(2.dp))
-                            Text("$batteryPct%", color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.labelMedium)
-                        }
-                        Spacer(Modifier.width(10.dp))
-                    }
-                    if (showClock) {
-                        Text(clockText, color = Color.White.copy(alpha = 0.9f), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
-                    }
-                }
-
-                // 右下角：设置 + 锁定，仅在频道菜单打开时显示
-                FadeOverlay(
-                    visible = panelOpen && !uiLocked, // 面板开着即显示（无论频道列表级还是节目单级）
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 16.dp),
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Surface(
-                            onClick = { showSettings = true },
-                            color = Color(0x66000000),
-                            shape = RoundedCornerShape(50),
-                        ) {
-                            Icon(Icons.Filled.Settings, "设置", tint = Color.White, modifier = Modifier.padding(8.dp).size(18.dp))
-                        }
-                        Spacer(Modifier.width(10.dp))
-                        Surface(
-                            onClick = {
-                                uiLocked = true
-                                controlsVisible = false
-                                panelOpen = false
-                            },
-                            color = Color(0x66000000),
-                            shape = RoundedCornerShape(50),
-                        ) {
-                            // 图标即状态：未锁定显示开锁图标
-                            Icon(Icons.Filled.LockOpen, "未锁定，点击锁定", tint = Color.White, modifier = Modifier.padding(8.dp).size(18.dp))
-                        }
-                    }
-                }
-
-                // 锁定时：点击屏幕短暂亮出解锁按钮（3 秒后自动隐藏）
-                FadeOverlay(
-                    visible = uiLocked && lockHintVisible,
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 16.dp),
-                ) {
-                    Surface(
-                        onClick = {
-                            uiLocked = false
-                            lockHintVisible = false
-                            controlsVisible = true
-                        },
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
-                        shape = RoundedCornerShape(50),
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                     ) {
-                        Icon(Icons.Filled.Lock, "已锁定，点击解锁", tint = Color.White, modifier = Modifier.padding(8.dp).size(18.dp))
-                    }
-                }
-
-                // 设置弹窗：深色卡片式，连接 / 显示 分组
-                if (showSettings) {
-                    var serverInput by remember { mutableStateOf(vm.settings.value.serverUrl) }
-                    var tokenInput by remember { mutableStateOf(vm.settings.value.token) }
-                    var tokenVisible by remember { mutableStateOf(false) }
-                    var clockToggle by remember { mutableStateOf(showClock) }
-                    var batteryToggle by remember { mutableStateOf(showBattery) }
-                    // 文本改动防抖 800ms 自动保存（开关即时保存）
-                    LaunchedEffect(serverInput, tokenInput) {
-                        kotlinx.coroutines.delay(800)
-                        val cur = vm.settings.value
-                        if (serverInput.isNotBlank() && tokenInput.isNotBlank() &&
-                            (serverInput.trim() != cur.serverUrl || tokenInput.trim() != cur.token)
-                        ) {
-                            vm.saveConnection(serverInput, tokenInput)
+                        if (showBattery && batteryPct >= 0) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Filled.BatteryFull, null, tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(2.dp))
+                                Text("$batteryPct%", color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.labelMedium)
+                            }
+                            Spacer(Modifier.width(10.dp))
+                        }
+                        if (showClock) {
+                            Text(clockText, color = Color.White.copy(alpha = 0.9f), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
                         }
                     }
-                    androidx.compose.ui.window.Dialog(onDismissRequest = { showSettings = false }) {
-                        Surface(
-                            shape = RoundedCornerShape(20.dp),
-                            color = Color(0xF21C1C24),
-                            modifier = Modifier.width(380.dp).imePadding(),
-                        ) {
-                            Column(
-                                Modifier
-                                    .verticalScroll(androidx.compose.foundation.rememberScrollState())
-                                    .padding(horizontal = 22.dp, vertical = 16.dp),
+
+                    // Settings + lock: only while the channel panel is open, unlocked and the
+                    // settings panel is closed
+                    // In the system's back-gesture strip at the screen edge: a press on them that
+                    // drifts a little must not turn into Back
+                    FadeOverlay(
+                        visible = panelOpen && !uiLocked && !showSettings,
+                        modifier = Modifier.padding(end = 12.dp - buttonTouchInset, bottom = 8.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.systemGestureExclusion()) {
+                            Surface(
+                                onClick = { showSettings = true },
+                                color = Color(0x66000000),
+                                shape = RoundedCornerShape(50),
                             ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Filled.Settings, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(8.dp))
-                                    Text("设置", color = Color.White, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                                    androidx.compose.material3.IconButton(onClick = { showSettings = false }) {
-                                        Icon(Icons.Filled.Close, "关闭", tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(18.dp))
-                                    }
-                                }
-                                Spacer(Modifier.height(10.dp))
-
-                                Text("连接", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Medium)
-                                Spacer(Modifier.height(8.dp))
-                                val fieldColors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
-                                    focusedTextColor = Color.White,
-                                    unfocusedTextColor = Color.White,
-                                    cursorColor = MaterialTheme.colorScheme.primary,
-                                    focusedBorderColor = MaterialTheme.colorScheme.primary,
-                                    unfocusedBorderColor = Color.White.copy(alpha = 0.25f),
-                                    focusedLabelColor = MaterialTheme.colorScheme.primary,
-                                    unfocusedLabelColor = Color.White.copy(alpha = 0.55f),
-                                    focusedContainerColor = Color.Transparent,
-                                    unfocusedContainerColor = Color.Transparent,
-                                )
-                                OutlinedTextField(
-                                    value = serverInput,
-                                    onValueChange = { serverInput = it },
-                                    label = { Text("服务器地址", style = MaterialTheme.typography.bodySmall) },
-                                    placeholder = { Text("http://10.0.0.249:8888", color = Color.White.copy(alpha = 0.3f), style = MaterialTheme.typography.bodySmall) },
-                                    singleLine = true,
-                                    textStyle = MaterialTheme.typography.bodySmall,
-                                    colors = fieldColors,
-                                    modifier = Modifier.fillMaxWidth().height(52.dp),
-                                )
-                                Spacer(Modifier.height(8.dp))
-                                OutlinedTextField(
-                                    value = tokenInput,
-                                    onValueChange = { tokenInput = it },
-                                    label = { Text("设备令牌", style = MaterialTheme.typography.bodySmall) },
-                                    placeholder = { Text("iptv-…", color = Color.White.copy(alpha = 0.3f), style = MaterialTheme.typography.bodySmall) },
-                                    singleLine = true,
-                                    textStyle = MaterialTheme.typography.bodySmall,
-                                    visualTransformation = if (tokenVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                                    trailingIcon = {
-                                        androidx.compose.material3.IconButton(onClick = { tokenVisible = !tokenVisible }) {
-                                            Icon(
-                                                if (tokenVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-                                                if (tokenVisible) "隐藏令牌" else "显示令牌",
-                                                tint = Color.White.copy(alpha = 0.7f),
-                                                modifier = Modifier.size(15.dp),
-                                            )
-                                        }
-                                    },
-                                    colors = fieldColors,
-                                    modifier = Modifier.fillMaxWidth().height(52.dp),
-                                )
-                                Spacer(Modifier.height(14.dp))
-
-                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                                    Text("电视", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Medium)
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        "在电视端登录页输入配对码即可登录",
-                                        color = Color.White.copy(alpha = 0.5f),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    androidx.compose.material3.OutlinedButton(onClick = {
-                                        android.util.Log.d("TVPair", "generate clicked")
-                                        gestureScope.launch {
-                                            vm.repo.tvCode()
-                                                .onSuccess {
-                                                    android.util.Log.d("TVPair", "ok code=${it.code}")
-                                                    tvCodeErr = null
-                                                    tvCode = it.code
-                                                    tvCodeLeft = it.expiresInSeconds
-                                                }
-                                                .onFailure {
-                                                    android.util.Log.e("TVPair", "failed", it)
-                                                    tvCodeErr = it.message ?: it.toString()
-                                                }
-                                        }
-                                    }) {
-                                        Text("生成配对码", style = MaterialTheme.typography.labelSmall)
-                                    }
-                                    tvCodeErr?.let {
-                                        Text("生成失败：$it", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
-                                    }
-                                }
-                                if (tvCode != null) {
-                                    Column(
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                                    ) {
-                                        Text(
-                                            tvCode!!.chunked(3).joinToString(" "),
-                                            color = MaterialTheme.colorScheme.primary,
-                                            style = MaterialTheme.typography.headlineMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            letterSpacing = 8.sp,
-                                        )
-                                        Text(
-                                            "%d 秒内有效 · 一次性使用".format(tvCodeLeft),
-                                            color = Color.White.copy(alpha = 0.5f),
-                                            style = MaterialTheme.typography.labelSmall,
-                                        )
-                                    }
-                                }
-                                Spacer(Modifier.height(14.dp))
-
-                                Text("显示", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Medium)
-                                Spacer(Modifier.height(4.dp))
-                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                                    Icon(Icons.Filled.Schedule, null, tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(14.dp))
-                                    Spacer(Modifier.width(8.dp))
-                                    Text("24 小时时间", color = Color.White, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                                    Switch(checked = clockToggle, onCheckedChange = {
-                                        clockToggle = it
-                                        vm.saveDisplay(it, batteryToggle)
-                                    }, modifier = Modifier.scale(0.75f))
-                                }
-                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                                    Icon(Icons.Filled.BatteryFull, null, tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(14.dp))
-                                    Spacer(Modifier.width(8.dp))
-                                    Text("电量", color = Color.White, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                                    Switch(checked = batteryToggle, onCheckedChange = {
-                                        batteryToggle = it
-                                        vm.saveDisplay(clockToggle, it)
-                                    }, modifier = Modifier.scale(0.75f))
-                                }
+                                Icon(Icons.Filled.Settings, "设置", tint = Color.White, modifier = Modifier.padding(8.dp).size(18.dp))
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            Surface(
+                                onClick = {
+                                    uiLocked = true
+                                    controlsVisible = false
+                                    panelOpen = false
+                                },
+                                color = Color(0x66000000),
+                                shape = RoundedCornerShape(50),
+                            ) {
+                                // the icon is the state: unlocked shows the open padlock
+                                Icon(Icons.Filled.LockOpen, "未锁定，点击锁定", tint = Color.White, modifier = Modifier.padding(8.dp).size(18.dp))
                             }
                         }
                     }
+
+                    // While locked, a tap brings the unlock button up for 3s, where the lock icon was
+                    FadeOverlay(
+                        visible = uiLocked && lockHintVisible,
+                        modifier = Modifier.padding(end = 12.dp - buttonTouchInset, bottom = 8.dp),
+                    ) {
+                        Surface(
+                            onClick = {
+                                uiLocked = false
+                                lockHintVisible = false
+                                controlsVisible = true
+                            },
+                            modifier = Modifier.systemGestureExclusion(),
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
+                            shape = RoundedCornerShape(50),
+                        ) {
+                            Icon(Icons.Filled.Lock, "已锁定，点击解锁", tint = Color.White, modifier = Modifier.padding(8.dp).size(18.dp))
+                        }
+                    }
                 }
 
-                // ---- 底部叠加层（锁定时隐藏）----
+                // ---- 底部叠加层（锁定/设置面板打开时隐藏；回看时面板底部抬升为其让位）----
                 FadeOverlay(
-                    visible = controlsVisible && !uiLocked,
+                    visible = controlsVisible && !uiLocked && !showSettings,
                     modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
                 ) {
                     Column(
@@ -900,10 +774,36 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit) {
                             .padding(horizontal = 12.dp, vertical = 8.dp),
                     ) {
                         if (!isLive) {
-                            LinearProgressIndicator(
-                                progress = { catchupProgress },
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-                            )
+                            ) {
+                                Text(
+                                    formatPlaybackMs(catchupPosMs),
+                                    color = Color.White.copy(alpha = 0.85f),
+                                    style = MaterialTheme.typography.labelSmall,
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Scrubber(
+                                    fraction = catchupProgress,
+                                    onScrub = {
+                                        scrubbing = true
+                                        scrubMs = (it * catchupDurMs).toLong()
+                                    },
+                                    onScrubEnd = { f ->
+                                        scrubbing = false
+                                        if (catchupDurMs > 0) player?.seekTo((f * catchupDurMs).toLong())
+                                    },
+                                    onScrubCancel = { scrubbing = false },
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    formatPlaybackMs(catchupDurMs),
+                                    color = Color.White.copy(alpha = 0.7f),
+                                    style = MaterialTheme.typography.labelSmall,
+                                )
+                            }
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Spacer(Modifier.weight(1f))
@@ -919,18 +819,26 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit) {
                 }
             }
 
-            // ---- 左侧：频道面板（唯一面板；常驻组合滑出动画，保留浏览状态）----
-            // 节目单是"播放中"频道的下一级：panelTab 0=频道列表 1=节目单
+            // ---- 左侧：频道面板（常驻组合滑出动画，保留浏览状态）----
+            // 节目单是"播放中"频道的下一级；设置面板打开时频道面板暂避滑出，关闭后滑回原位。
+            // 回看时底部控制条有进度/回到直播：面板底部抬升让出全宽（同 220ms 节奏）
             val slideOut by androidx.compose.animation.core.animateFloatAsState(
-                targetValue = if (panelOpen) 0f else 1f,
+                targetValue = if (panelOpen && !showSettings) 0f else 1f,
                 animationSpec = androidx.compose.animation.core.tween(220),
                 label = "panelSlide",
+            )
+            val catchupLift = 76.dp // height of the bottom control bar
+            val panelLift by androidx.compose.animation.core.animateDpAsState(
+                targetValue = if (panelOpen && !isLive) catchupLift else 0.dp,
+                animationSpec = androidx.compose.animation.core.tween(220),
+                label = "panelLift",
             )
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterStart)
                     .fillMaxHeight()
                     .padding(start = 44.dp) // 内缩避开系统边缘控件
+                    .padding(bottom = panelLift)
                     .graphicsLayer {
                         // 滑出后移到屏幕左外，点击不会再落在面板上
                         translationX = -(size.width + 100f) * slideOut
@@ -944,8 +852,30 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit) {
                     epgPrograms = epg?.programs ?: emptyList(),
                     onPlayChannel = { /* vm.play 已切换，保持面板打开便于连续换台 */ },
                     onPlayCatchup = { vm.playCatchup(it); panelOpen = false; controlsVisible = true },
+                    // Both panel lists are centred against the viewport as lifted for the catch-up
+                    // bar, and keep that viewport while the lift is still animating in
+                    bottomLift = if (isLive) 0.dp else catchupLift,
+                    bottomLiftPending = if (panelOpen && !isLive) catchupLift - panelLift else 0.dp,
                 )
             }
+
+            // ---- 右侧：设置面板（二级表面；遮罩点击收起，Back 同）----
+            FadeOverlay(visible = showSettings, modifier = Modifier.fillMaxSize()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(0x66000000))
+                        .pointerInput(Unit) { detectTapGestures { showSettings = false } },
+                )
+            }
+            SettingsPanel(
+                vm = vm,
+                open = showSettings,
+                tvMode = false,
+                onClose = { showSettings = false },
+                onLogout = onLogout,
+                modifier = Modifier.align(Alignment.CenterEnd),
+            )
         }
     }
 }
