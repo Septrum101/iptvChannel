@@ -17,7 +17,15 @@ var categoryByActionType = map[string]string{
 	"HDChannels":      model.CategoryUHD,
 }
 
-func mapCategory(actionType string) string {
+// mapCategory derives the category from the upstream actionType. Upstream files
+// the satellite channels it does not feature (云南/延边/安多/兵团/康巴卫视)
+// under OtherSatelliteTV next to local, shopping and kids channels, so the
+// name is the only signal that returns them to 卫视. A true 4K tier still
+// overrides this later in parseChlist.
+func mapCategory(actionType, name string) string {
+	if strings.Contains(name, "卫视") {
+		return model.CategorySat
+	}
 	if c, ok := categoryByActionType[actionType]; ok {
 		return c
 	}
@@ -55,7 +63,7 @@ func parseChlist(body []byte) ([]model.Channel, error) {
 			UUID:          uc.UUID,
 			Name:          uc.Name,
 			Num:           uc.Num,
-			Category:      mapCategory(uc.ActionType),
+			Category:      mapCategory(uc.ActionType, uc.Name),
 			MulticastHost: multicastHost(uc.LivePlayURL),
 			IsShowBack:    uc.IsShowBack == 1,
 			SortNum:       uc.SortNum,

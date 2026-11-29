@@ -55,6 +55,43 @@ func TestParseChlist(t *testing.T) {
 	}
 }
 
+// Upstream tags the satellite channels it does not feature as
+// OtherSatelliteTV; their name must put them back into 卫视.
+func TestSatelliteChannelsByName(t *testing.T) {
+	body, err := os.ReadFile("testdata/chlist_live.json")
+	if err != nil {
+		t.Fatalf("read fixture: %v", err)
+	}
+	channels, err := parseChlist(body)
+	if err != nil {
+		t.Fatalf("parseChlist: %v", err)
+	}
+
+	categoryByName := map[string]string{}
+	for _, ch := range channels {
+		categoryByName[ch.Name] = ch.Category
+	}
+
+	want := map[string]string{
+		"云南卫视":   "卫视",
+		"延边卫视":   "卫视",
+		"安多卫视":   "卫视",
+		"兵团卫视高清": "卫视",
+		"康巴卫视":   "卫视",
+		// Same upstream bucket, but not satellite channels: keep their category.
+		"四川经济": "本地",
+		"优购物":  "本地",
+		"睛彩竞技": "其他",
+		// A true 4K tier still wins over the satellite category.
+		"北京卫视4K": "4K",
+	}
+	for name, category := range want {
+		if got := categoryByName[name]; got != category {
+			t.Errorf("%s category = %q, want %q", name, got, category)
+		}
+	}
+}
+
 func TestParseChlistError(t *testing.T) {
 	body := `{"resultCode":"COS-900","resultMessage":"无可用结果","content":{}}`
 	if _, err := parseChlist([]byte(body)); err == nil {

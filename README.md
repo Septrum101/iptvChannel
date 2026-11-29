@@ -73,7 +73,3 @@ cd clients/android
 - `Source.AbilityString` 控制授权频道集合：`{"userGroupIds":["3174"]}` 为成都 105 频道，`{"deviceGroupIds":["4136"]}` 为 98 频道，可叠加 `labelIds` 解锁本地频道
 - 部分频道（购物、CGTN 小语种等）上游本就无节目单（COS-900），同步状态中会如实列出
 - 播放直链与回看链路来自对烽通 HG680-KF 机顶盒的抓包逆向，详见个人分析资料
-
-## 致谢
-
-- 原项目 [thank243/iptvChannel](https://github.com/thank243/iptvChannel) 的接口与转换思路
