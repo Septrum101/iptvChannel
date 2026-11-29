@@ -94,20 +94,21 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * TV 全屏播放页：与手机端 PlayerScreen 同一套 UI（共享 ChannelPanel/EpgContent），
- * 交互层换成遥控器 D-pad：
- *  - OK：开面板 / 面板内确认；频道行长按=收藏，回看中(面板关)长按=2 倍速
- *  - 菜单/F2：开面板并聚焦节目单
- *  - 上/下(面板关)：上一个/下一个频道；左/右(回看)：seek ∓10s
- *  - 数字键：频道号换台（1.2s 超时或 OK 立即）
- *  - BACK：收面板 > 回直播 > 退出确认
+ * TV full-screen player: the same UI as the phone's PlayerScreen (ChannelPanel/EpgContent are
+ * shared), with the interaction layer replaced by the remote's D-pad:
+ *  - OK: open the panel / confirm inside it; holding it on a channel row = favourite, holding
+ *    it during catch-up (panel closed) = 2x speed
+ *  - Menu/F2: open the panel with the schedule focused
+ *  - Up/Down (panel closed): previous/next channel; Left/Right (catch-up): seek -/+10s
+ *  - Digit keys: zap by channel number (after a 1.2s timeout, or at once on OK)
+ *  - BACK: close the panel > back to live > confirm exit
  */
 @Composable
 fun TvPlayerScreen(vm: AppViewModel, onLogout: () -> Unit) {
     val context = LocalContext.current
     val view = LocalView.current
 
-    // 全屏沉浸 + 播放期间常亮（TV 无刘海，比手机端少 cutout 处理）
+    // Full-screen immersive + keep-awake while playing (a TV has no notch, so there is no cutout handling as on the phone)
     DisposableEffect(view) {
         val window = (view.context as? Activity)?.window
         val controller = window?.let { WindowCompat.getInsetsController(it, view) }
@@ -119,7 +120,7 @@ fun TvPlayerScreen(vm: AppViewModel, onLogout: () -> Unit) {
         }
     }
 
-    // 24h 时钟（每 20 秒刷新）
+    // 24h clock (refreshed every 20 seconds)
     var clockText by remember { mutableStateOf(SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())) }
     LaunchedEffect(Unit) {
         val fmt = SimpleDateFormat("HH:mm", Locale.getDefault())
@@ -129,7 +130,7 @@ fun TvPlayerScreen(vm: AppViewModel, onLogout: () -> Unit) {
         }
     }
 
-    // 电量
+    // Battery
     var batteryPct by remember { mutableIntStateOf(-1) }
     DisposableEffect(context) {
         val receiver = object : BroadcastReceiver() {
@@ -149,7 +150,7 @@ fun TvPlayerScreen(vm: AppViewModel, onLogout: () -> Unit) {
         onDispose { runCatching { context.unregisterReceiver(receiver) } }
     }
 
-    // 退出确认
+    // Exit confirmation
     var showExitConfirm by remember { mutableStateOf(false) }
     if (showExitConfirm) {
         AlertDialog(
@@ -183,19 +184,19 @@ fun TvPlayerScreen(vm: AppViewModel, onLogout: () -> Unit) {
     var playerError by remember { mutableStateOf<String?>(null) }
     var catchupProgress by remember { mutableStateOf(0f) }
     var speedActive by remember { mutableStateOf(false) }
-    var autoRetries by remember { mutableStateOf(0) } // 断流自愈次数（READY 后清零）
-    var epgFocusThisOpen by remember { mutableStateOf(false) } // 菜单键开的本次面板会话聚焦节目单
-    var leftEdgeFocused by remember { mutableStateOf(false) } // 焦点已在频道面板最左列（分类列）
-    var panelFocused by remember { mutableStateOf(true) } // 焦点在面板内（兜底：行消失致丢焦时为 false）
-    var settingsFocusedNow by remember { mutableStateOf(false) } // 焦点在右下角设置按钮（兜底判定的排除项）
-    var leftCloseArmed by remember { mutableStateOf(false) } // 左键刚关掉面板：吞同一按键的 KeyUp
-    var rightEdgeFocused by remember { mutableStateOf(false) } // 焦点已在频道面板最右列（日期列）
-    var rightOpenArmed by remember { mutableStateOf(false) } // 右键刚跳设置：吞同一按键的 KeyUp
+    var autoRetries by remember { mutableStateOf(0) } // stream-recovery attempts (reset on READY)
+    var epgFocusThisOpen by remember { mutableStateOf(false) } // this panel session was opened by Menu with the schedule focused
+    var leftEdgeFocused by remember { mutableStateOf(false) } // focus is already in the channel panel's leftmost column (categories)
+    var panelFocused by remember { mutableStateOf(true) } // focus is inside the panel (fallback: false when a row disappeared and focus was lost)
+    var settingsFocusedNow by remember { mutableStateOf(false) } // focus is on the bottom-right settings button (excluded from the fallback check)
+    var leftCloseArmed by remember { mutableStateOf(false) } // Left just closed the panel: swallow that same key's KeyUp
+    var rightEdgeFocused by remember { mutableStateOf(false) } // focus is already in the channel panel's rightmost column (days)
+    var rightOpenArmed by remember { mutableStateOf(false) } // Right just jumped to settings: swallow that same key's KeyUp
     val rootFocus = remember { FocusRequester() }
-    val settingsFocus = remember { FocusRequester() } // 右下角设置按钮：设置面板收起后焦点收回
+    val settingsFocus = remember { FocusRequester() } // the bottom-right settings button: focus returns here after the settings panel collapses
     val scope = rememberCoroutineScope()
 
-    // 频道号直选：已输数字 + 超时/确认
+    // Direct channel selection: digits typed so far + timeout/confirm
     var numInput by remember { mutableStateOf("") }
     var numJob by remember { mutableStateOf<Job?>(null) }
     var okDownAt by remember { mutableStateOf(0L) }
@@ -214,7 +215,7 @@ fun TvPlayerScreen(vm: AppViewModel, onLogout: () -> Unit) {
         }
     }
 
-    // 播放器状态监听
+    // Player state listener
     DisposableEffect(player) {
         val p = player
         if (p == null) return@DisposableEffect onDispose {}
@@ -227,8 +228,9 @@ fun TvPlayerScreen(vm: AppViewModel, onLogout: () -> Unit) {
 
             override fun onPlayerError(error: PlaybackException) {
                 android.util.Log.w("IPTVDBG", "playerError code=${error.errorCodeName} cause=${error.cause?.javaClass?.simpleName}:${error.cause?.message}")
-                // 直播流断开自愈：前 2 次立即快速重连；此后不再立即重连（防
-                // error→重连→error 循环打爆），由看门狗按退避节奏继续自动重连，永不躺平
+                // Live stream recovery: the first 2 attempts reconnect at once; after that there is no
+                // immediate reconnect (so an error -> reconnect -> error loop cannot hammer the server) and
+                // the watchdog keeps reconnecting on its back-off schedule; it never gives up
                 val u: String? = url
                 if (u != null && autoRetries < 2) {
                     autoRetries++
@@ -248,11 +250,14 @@ fun TvPlayerScreen(vm: AppViewModel, onLogout: () -> Unit) {
         onDispose { p.removeListener(listener) }
     }
 
-    // 播放停滞看门狗：静默断流有两种形态——①BUFFERING 停滞（缓冲圈无限转、服务端已无
-    // 会话）②READY/IDLE 停滞（画面定格，连 onPlayerError 都不抛）。对 playWhenReady 的流
-    // 监测：播放中须 position 与 buffered 双冻结、缓冲中 buffered 冻结才判死——解码慢
-    // （position 停但数据仍在收）不误杀；暂停不监测。
-    // 重连永不放弃但指数退避：连续失败越多重连间隔越长（12s→30s→60s 封顶），READY 清零
+    // Playback-stall watchdog: a silent stream loss takes two forms: (1) stuck in BUFFERING (the
+    // spinner turns forever while the server no longer has a session) and (2) stuck in READY/IDLE
+    // (a frozen picture, without even an onPlayerError). Streams with playWhenReady are watched:
+    // while playing, both position and buffered must freeze, while buffering only buffered, before
+    // the stream is declared dead, so slow decoding (position stuck while data still arrives) is
+    // not killed by mistake; paused playback is not watched.
+    // Reconnects never give up but back off exponentially: the more failures in a row, the longer
+    // the wait (12s -> 30s -> 60s at most), reset on READY
     LaunchedEffect(url) {
         val u = url ?: return@LaunchedEffect
         var stagnant = 0
@@ -278,7 +283,7 @@ fun TvPlayerScreen(vm: AppViewModel, onLogout: () -> Unit) {
         }
     }
 
-    // 回看进度条 + 时间标签（已播/总时长）
+    // Catch-up seek bar + time labels (elapsed / total)
     var catchupPosMs by remember { mutableStateOf(0L) }
     var catchupDurMs by remember { mutableStateOf(0L) }
     LaunchedEffect(isLive, url) {
@@ -289,7 +294,7 @@ fun TvPlayerScreen(vm: AppViewModel, onLogout: () -> Unit) {
             val p = player
             if (p != null) {
                 catchupPosMs = p.currentPosition
-                if (p.duration > 0) { // 上游缺 ENDLIST 时 duration 不解析（服务端已补 ENDLIST 修复），位置时间照走
+                if (p.duration > 0) { // without ENDLIST from upstream the duration is not resolved (the server now appends ENDLIST); the position time still runs
                     catchupProgress = (p.currentPosition.toFloat() / p.duration).coerceIn(0f, 1f)
                     catchupDurMs = p.duration
                 }
@@ -298,10 +303,10 @@ fun TvPlayerScreen(vm: AppViewModel, onLogout: () -> Unit) {
         }
     }
 
-    // 切换节目/频道时复位倍速状态
+    // Reset the speed state when the programme/channel changes
     LaunchedEffect(url) { speedActive = false }
 
-    // 控制层 4 秒自动隐藏
+    // The controls hide by themselves after 4 seconds
     LaunchedEffect(controlsVisible, playerError, buffering, panelOpen) {
         if (controlsVisible && playerError == null && !buffering && !panelOpen) {
             delay(4000)
@@ -309,11 +314,13 @@ fun TvPlayerScreen(vm: AppViewModel, onLogout: () -> Unit) {
         }
     }
 
-    // 面板收起后把焦点收回根节点（面板里的行会持有焦点，不收回则菜单/OK 失灵）
+    // After the panel collapses, pull focus back to the root node (a row inside the panel holds it; without this Menu/OK stop working)
     LaunchedEffect(panelOpen) { if (!panelOpen) rootFocus.requestFocus() }
 
-    // 设置面板收起后焦点收回右下角设置按钮（面板内行持有焦点，不收回则 OK 会误触已滑出的行；
-    // 频道面板此时滑回原位，Left 回日期列、OK 重开设置，形成闭环）
+    // After the settings panel collapses, focus returns to the bottom-right settings button (a row
+    // inside the panel holds it; without this OK would misfire on a row that has already slid out).
+    // The channel panel slides back into place at the same time: Left returns to the day column and
+    // OK reopens settings, closing the loop
     LaunchedEffect(showSettings) {
         if (!showSettings && panelOpen) {
             delay(250)
@@ -369,7 +376,7 @@ fun TvPlayerScreen(vm: AppViewModel, onLogout: () -> Unit) {
         }
     }
 
-    // 回看 seek（左右键 ±10s）：目标位置中央短显
+    // Catch-up seek (Left/Right = -/+10s): the target position shows briefly in the centre
     var seekHint by remember { mutableStateOf<Long?>(null) }
     LaunchedEffect(seekHint) {
         if (seekHint != null) {
@@ -392,24 +399,25 @@ fun TvPlayerScreen(vm: AppViewModel, onLogout: () -> Unit) {
         playerError = null
     }
 
-    // 按键路由挂最外层：面板容器是视频 Box 的兄弟子树，preview 只沿祖先链传播，
-    // 挂内层 Box 会漏掉"焦点在面板内"时的菜单/数字等全局键。
+    // Key routing hangs on the outermost node: the panel container is a sibling subtree of the
+    // video Box and preview only propagates along the ancestor chain, so hanging it on an inner Box
+    // would miss the global keys (Menu, digits, ...) while focus is inside the panel.
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
             .onPreviewKeyEvent { e ->
-                    // 任意键唤醒控制层（对话框/面板内按键不经过这里）
+                    // Any key wakes the controls (keys inside dialogs/panels do not pass here)
                     if (e.type == KeyEventType.KeyUp) controlsVisible = true
                     val isOk = e.key == Key.DirectionCenter || e.key == Key.Enter
                     when {
-                        // ---- OK：面板关=开面板（长按且回看中=2 倍速）；面板开=放行给聚焦行 ----
-                        // 首个 KeyDown（非 repeat）启动 350ms 计时；repeat 只吞（同 Panels.kt 状态机）
+                        // ---- OK: panel closed = open it (held during catch-up = 2x speed); panel open = let through to the focused row ----
+                        // The first KeyDown (not a repeat) starts a 350ms timer; repeats are only swallowed (same state machine as Panels.kt)
                         e.type == KeyEventType.KeyDown && isOk && !panelOpen && e.nativeKeyEvent.repeatCount == 0 -> {
                             okTimerActive = true
                             okSpeedJob?.cancel()
                             okSpeedJob = scope.launch {
-                                delay(350) // 低于系统 400ms 长按阈值
+                                delay(350) // below the system's 400ms long-press threshold
                                 okTimerActive = false
                                 if (!vm.isLive.value) {
                                     player?.setPlaybackSpeed(2f)
@@ -432,9 +440,9 @@ fun TvPlayerScreen(vm: AppViewModel, onLogout: () -> Unit) {
                             }
                             true
                         }
-                        // ---- Esc/Backspace = 返回（模拟器物理键盘的 Esc 在 QEMU 前端
-                        // 就被保留拦截、且 KEYCODE_ESCAPE 不触发系统 BACK；Backspace 紧邻
-                        // Esc 可直达。真机遥控器无此二键，无副作用）----
+                        // ---- Esc/Backspace = Back (on the emulator, a physical keyboard's Esc is intercepted by the
+                        // QEMU front end and KEYCODE_ESCAPE does not trigger the system BACK; Backspace sits right next
+                        // to Esc and reaches it. Real remotes have neither key, so there are no side effects) ----
                         e.type == KeyEventType.KeyUp && (e.key == Key.Escape || e.key == Key.Backspace) -> {
                             when {
                                 showSettings -> showSettings = false
@@ -444,7 +452,7 @@ fun TvPlayerScreen(vm: AppViewModel, onLogout: () -> Unit) {
                             }
                             true
                         }
-                        // ---- 菜单/F2：设置面板开=收设置；面板开=收面板；否则开面板并聚焦节目单 ----
+                        // ---- Menu/F2: settings panel open = close settings; panel open = close the panel; otherwise open the panel with the schedule focused ----
                         e.type == KeyEventType.KeyUp && (e.key == Key.Menu || e.key == Key.F2 || e.key == Key.PageUp) -> {
                             when {
                                 showSettings -> showSettings = false
@@ -453,65 +461,69 @@ fun TvPlayerScreen(vm: AppViewModel, onLogout: () -> Unit) {
                             }
                             true
                         }
-                        // ---- 上/下：面板关=换台；面板开=放行导航 ----
+                        // ---- Up/Down: panel closed = zap; panel open = let navigation through ----
                         e.type == KeyEventType.KeyUp && !panelOpen &&
                             (e.key == Key.DirectionUp || e.key == Key.DirectionDown) -> {
                             if (numInput.isEmpty()) vm.playNeighbor(if (e.key == Key.DirectionDown) 1 else -1)
                             true
                         }
-                        // ---- 右键：面板关=开面板（与 OK 同义；频道号输入中不抢）----
+                        // ---- Right: panel closed = open the panel (same as OK; not while a channel number is being typed) ----
                         e.type == KeyEventType.KeyUp && !panelOpen && numInput.isEmpty() &&
                             e.key == Key.DirectionRight -> {
                             openPanel(focusEpg = false)
                             true
                         }
-                        // ---- 左键·面板开：焦点已在最左列（分类列）=收面板 ----
-                        // 必须在 KeyDown 拦截：方向键的焦点移动发生在 KeyDown，
-                        // 若等 KeyUp 判定，焦点已在本帧移入分类列，一次按键会变成"移动+关闭"
+                        // ---- Left, panel open: focus already in the leftmost column (categories) = close the panel ----
+                        // This has to be intercepted on KeyDown: a direction key moves focus on KeyDown, so if the
+                        // decision waited for KeyUp, focus would already have moved into the category column in this
+                        // frame and one key press would turn into "move + close"
                         e.type == KeyEventType.KeyDown && panelOpen && leftEdgeFocused &&
                             e.key == Key.DirectionLeft -> {
                             closePanel()
                             leftCloseArmed = true
                             true
                         }
-                        // 同一按键的 KeyUp：面板刚被左键关掉，吞掉（否则回看中会误触 seek -10s）
+                        // KeyUp of that same key: the panel was just closed by Left, swallow it (otherwise it would misfire a -10s seek during catch-up)
                         e.type == KeyEventType.KeyUp && leftCloseArmed &&
                             e.key == Key.DirectionLeft -> {
                             leftCloseArmed = false
                             true
                         }
-                        // ---- 方向键·面板开·兜底：焦点不在面板内（开面板时列表空、焦点行消失等
-                        // 丢焦场景）且不在设置按钮上=焦点已丢，任意方向键收面板救回（重开即恢复）----
+                        // ---- Direction keys, panel open, fallback: focus neither inside the panel (focus lost because
+                        // the list was empty when the panel opened, the focused row disappeared, ...) nor on the
+                        // settings button = focus is lost; any direction key closes the panel to recover (reopening
+                        // restores it) ----
                         e.type == KeyEventType.KeyDown && panelOpen && !showSettings &&
                             !panelFocused && !settingsFocusedNow && (
                             e.key == Key.DirectionLeft || e.key == Key.DirectionUp ||
                                 e.key == Key.DirectionDown) -> {
                             closePanel()
-                            if (e.key == Key.DirectionLeft) leftCloseArmed = true // 吞同键 KeyUp 防回看误 seek
+                            if (e.key == Key.DirectionLeft) leftCloseArmed = true // swallow that key's KeyUp so catch-up does not seek by mistake
                             true
                         }
-                        // ---- 右键·面板开：焦点已在最右列（日期列）=焦点跳到设置按钮 ----
-                        // （不直接打开——焦点到按钮，OK 再进；必须 KeyDown 判定防穿透；
-                        //  官方 focusProperties 出口在此 Compose 版本不生效，见 Panels.kt 注释）
+                        // ---- Right, panel open: focus already in the rightmost column (days) = focus jumps to the settings button ----
+                        // (it does not open settings directly: focus goes to the button and OK goes in from there; the
+                        // decision has to be made on KeyDown to avoid falling through; the official focusProperties exit
+                        // does not work in this Compose version, see the comments in Panels.kt)
                         e.type == KeyEventType.KeyDown && panelOpen && !showSettings &&
                             rightEdgeFocused && e.key == Key.DirectionRight -> {
                             runCatching { settingsFocus.requestFocus() }
                             rightOpenArmed = true
                             true
                         }
-                        // 同一按键的 KeyUp：吞掉（防误触日期行点击等）
+                        // KeyUp of that same key: swallow it (so it cannot misfire a tap on the day row, etc.)
                         e.type == KeyEventType.KeyUp && rightOpenArmed &&
                             e.key == Key.DirectionRight -> {
                             rightOpenArmed = false
                             true
                         }
-                        // ---- 左键：回看退后 seek（前进交给长按 OK 2 倍速；右键已让位开面板）----
+                        // ---- Left: seek back during catch-up (seeking forward is left to holding OK for 2x speed; Right has given way to opening the panel) ----
                         e.type == KeyEventType.KeyUp && !panelOpen && !isLive &&
                             e.key == Key.DirectionLeft -> {
                             seek(-10_000)
                             true
                         }
-                        // ---- 数字键：频道号直选（面板关时）----
+                        // ---- Digit keys: direct channel selection (while the panel is closed) ----
                         e.type == KeyEventType.KeyUp && !panelOpen && digitKeys.containsKey(e.key) -> {
                             if (numInput.length < 3) {
                                 numInput += digitKeys.getValue(e.key)
@@ -554,7 +566,7 @@ fun TvPlayerScreen(vm: AppViewModel, onLogout: () -> Unit) {
                 },
             )
 
-            // 缓冲中：频道名 + 加载动画，避免纯黑屏
+            // Buffering: channel name + spinner, so the screen is not plain black
             // Hidden while the settings panel is open: on the 960dp-wide canvas the panel's left
             // edge would cover this centred indicator (same rule as the bottom control bar)
             if (buffering && playerError == null && url != null && !showSettings) {
@@ -572,7 +584,7 @@ fun TvPlayerScreen(vm: AppViewModel, onLogout: () -> Unit) {
                 }
             }
 
-            // 回看 seek 中央时间指示（左右键 ±10s 后短显 1.2s）
+            // Central time indicator for catch-up seeks (shows for 1.2s after Left/Right = -/+10s)
             if (seekHint != null && !isLive) {
                 Surface(
                     color = Color(0xCC101014),
@@ -599,7 +611,7 @@ fun TvPlayerScreen(vm: AppViewModel, onLogout: () -> Unit) {
                 }
             }
 
-            // 长按 2 倍速指示
+            // Hold-for-2x indicator
             if (speedActive) {
                 Surface(
                     color = Color(0xB3000000),
@@ -617,7 +629,7 @@ fun TvPlayerScreen(vm: AppViewModel, onLogout: () -> Unit) {
                 }
             }
 
-            // 频道号直选指示
+            // Direct channel selection indicator
             if (numInput.isNotEmpty()) {
                 Surface(
                     color = Color(0xB3000000),
@@ -633,7 +645,7 @@ fun TvPlayerScreen(vm: AppViewModel, onLogout: () -> Unit) {
                 }
             }
 
-            // 错误态
+            // Error state
             // Hidden while the settings panel is open: the panel would cover the right half of this
             // centred card, including its buttons
             if (playerError != null && !showSettings) {
@@ -665,7 +677,7 @@ fun TvPlayerScreen(vm: AppViewModel, onLogout: () -> Unit) {
                 }
             }
 
-            // ---- 顶部叠加层（面板打开时隐藏：信息已在面板内）----
+            // ---- Top overlay (hidden while a panel is open: the panel already shows the information) ----
             FadeOverlay(
                 visible = controlsVisible && !panelOpen,
                 modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth(),
@@ -719,7 +731,7 @@ fun TvPlayerScreen(vm: AppViewModel, onLogout: () -> Unit) {
                 }
             }
 
-            // 右上角常驻：单色电量（可关）+ 24h 时钟（可关）
+            // Top right, always there: monochrome battery (optional) + 24h clock (optional)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp),
@@ -737,14 +749,14 @@ fun TvPlayerScreen(vm: AppViewModel, onLogout: () -> Unit) {
                 }
             }
 
-            // 右下角：设置（频道面板开且设置面板未开时显示；日期列按右键直达——tvExitRight）
+            // Bottom right: Settings (shown while the channel panel is open and the settings panel is not; Right on the day column jumps here: tvExitRight)
             FadeOverlay(
                 visible = panelOpen && !showSettings,
                 modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 16.dp),
             ) {
                 Surface(
                     onClick = { showSettings = true },
-                    // 焦点高亮：右键跳过来时用户能看见焦点在哪
+                    // Focus highlight: when Right jumps here the user can see where the focus is
                     color = if (settingsFocusedNow) MaterialTheme.colorScheme.primary.copy(alpha = 0.35f) else Color(0x66000000),
                     shape = RoundedCornerShape(50),
                     modifier = Modifier
@@ -755,7 +767,7 @@ fun TvPlayerScreen(vm: AppViewModel, onLogout: () -> Unit) {
                 }
             }
 
-            // ---- 底部叠加层：回看进度 + 回到直播（全宽贴底；设置面板打开时隐藏）----
+            // ---- Bottom overlay: catch-up progress + back to live (full width along the bottom; hidden while the settings panel is open) ----
             FadeOverlay(
                 visible = controlsVisible && !showSettings,
                 modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
@@ -776,7 +788,7 @@ fun TvPlayerScreen(vm: AppViewModel, onLogout: () -> Unit) {
                                 style = MaterialTheme.typography.labelSmall,
                             )
                             Spacer(Modifier.width(8.dp))
-                            // 与手机端同款进度条（TV 无触摸，拖动/点按回调空置；seek 走左右键）
+                            // The same seek bar as on the phone (a TV has no touch, so the drag/tap callbacks are left empty; seeking goes through Left/Right)
                             Scrubber(
                                 fraction = catchupProgress,
                                 onScrub = {},
@@ -804,16 +816,18 @@ fun TvPlayerScreen(vm: AppViewModel, onLogout: () -> Unit) {
             }
         }
 
-        // ---- 左侧：频道面板（共享 ChannelPanel，常驻组合滑出动画）----
-        // 设置面板打开时频道面板暂避滑出，关闭后滑回原位（panelOpen 状态保留）。
-        // 回看时底部控制条有进度/回到直播：面板底部抬升让出全宽（同 220ms 节奏）
+        // ---- Left: channel panel (the shared ChannelPanel, always composed, slides in and out) ----
+        // While the settings panel is open the channel panel slides out of the way and slides back
+        // into place when it closes (the panelOpen state is kept).
+        // On catch-up the bottom control bar carries progress / back to live: the panel lifts its
+        // bottom to leave the full width (same 220ms timing)
         val slideOut by androidx.compose.animation.core.animateFloatAsState(
             targetValue = if (panelOpen && !showSettings) 0f else 1f,
             animationSpec = androidx.compose.animation.core.tween(220),
             label = "panelSlide",
         )
         val panelLift by androidx.compose.animation.core.animateDpAsState(
-            targetValue = if (panelOpen && !isLive) 76.dp else 0.dp, // 底部控制条高度
+            targetValue = if (panelOpen && !isLive) 76.dp else 0.dp, // height of the bottom control bar
             animationSpec = androidx.compose.animation.core.tween(220),
             label = "panelLift",
         )
@@ -833,7 +847,7 @@ fun TvPlayerScreen(vm: AppViewModel, onLogout: () -> Unit) {
                 channels = channels,
                 panelOpen = panelOpen,
                 epgPrograms = epg?.programs ?: emptyList(),
-                onPlayChannel = { /* 保持面板打开便于连续换台（与手机端一致） */ },
+                onPlayChannel = { /* the panel stays open for further zapping (same as the phone) */ },
                 onPlayCatchup = { vm.playCatchup(it); closePanel(showControls = true) },
                 tvMode = true,
                 tvFocusEpg = epgFocusThisOpen,
@@ -844,7 +858,7 @@ fun TvPlayerScreen(vm: AppViewModel, onLogout: () -> Unit) {
             )
         }
 
-        // ---- 右侧：设置面板（共享 SettingsPanel，tvMode；TV 无触摸遮罩，Back/菜单键收起）----
+        // ---- Right: settings panel (the shared SettingsPanel with tvMode; a TV has no touch scrim, Back/Menu collapse it) ----
         SettingsPanel(
             vm = vm,
             open = showSettings,
@@ -856,7 +870,7 @@ fun TvPlayerScreen(vm: AppViewModel, onLogout: () -> Unit) {
     }
 }
 
-/** 遥控器数字键 → 字符映射（TvLoginScreen 复用）。 */
+/** Remote digit key -> character mapping (also used by TvLoginScreen). */
 internal val digitKeys = mapOf(
     Key.Zero to '0', Key.One to '1', Key.Two to '2', Key.Three to '3', Key.Four to '4',
     Key.Five to '5', Key.Six to '6', Key.Seven to '7', Key.Eight to '8', Key.Nine to '9',

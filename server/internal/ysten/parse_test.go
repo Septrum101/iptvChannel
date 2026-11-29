@@ -56,7 +56,7 @@ func TestParseChlist(t *testing.T) {
 }
 
 // Upstream tags the satellite channels it does not feature as
-// OtherSatelliteTV; their name must put them back into 卫视.
+// OtherSatelliteTV; their name must put them back into the Satellite category.
 func TestSatelliteChannelsByName(t *testing.T) {
 	body, err := os.ReadFile("testdata/chlist_live.json")
 	if err != nil {

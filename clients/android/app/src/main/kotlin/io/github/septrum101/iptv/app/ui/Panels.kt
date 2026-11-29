@@ -235,7 +235,7 @@ private fun progRowHeightPx(): Int = with(LocalDensity.current) {
     (MaterialTheme.typography.bodyMedium.lineHeight.toDp() + 20.dp).roundToPx()
 }
 
-/** 独立作用域的淡入淡出容器（规避嵌套 RowScope 的 AnimatedVisibility 歧义）。 */
+/** Fade container with its own scope (avoids the AnimatedVisibility ambiguity inside a nested RowScope). */
 @Composable
 fun FadeOverlay(visible: Boolean, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     AnimatedVisibility(
@@ -256,19 +256,21 @@ fun ChannelPanel(
     onPlayChannel: () -> Unit,
     onPlayCatchup: (Program) -> Unit,
     tvMode: Boolean = false,
-    /** TV：本次面板会话是否聚焦节目单（菜单键开=真，OK 开=假；随面板关闭复位） */
+    /** TV: whether this panel session focuses the schedule (opened by Menu = true, by OK = false; reset when the panel closes) */
     tvFocusEpg: Boolean = false,
-    /** TV：面板当前可见可交互（设置面板打开时频道面板暂避滑出，行必须失焦——
-     *  Compose 焦点搜索按布局坐标找候选，屏外的行若可聚焦会被 D-pad 误入） */
+    /** TV: whether the panel is currently visible and interactive (while the settings panel is open
+     *  the channel panel slides out of the way and its rows must not be focusable: Compose picks
+     *  focus candidates by layout coordinates, so focusable off-screen rows can be entered by D-pad) */
     tvInteractive: Boolean = true,
-    /** TV：最左列（分类列）是否持有焦点——焦点已到面板左缘，再按左键=收面板 */
+    /** TV: whether the leftmost column (categories) holds focus: the cursor is at the panel's left edge, so Left again = close the panel */
     tvLeftEdgeFocused: (Boolean) -> Unit = {},
-    /** TV：面板整体是否持有焦点——焦点不在面板内（如收藏清空后焦点行消失）时
-     *  左键兜底收面板，避免"焦点丢了退不出面板" */
+    /** TV: whether the panel as a whole holds focus. When focus is not in the panel (e.g. the
+     *  focused row disappeared when the favourites were cleared), Left closes the panel as a
+     *  fallback, so a lost focus never traps the user in it */
     tvPanelFocused: (Boolean) -> Unit = {},
-    /** TV：最右列（日期列）是否持有焦点——焦点已到面板右缘，再按右键=跳设置按钮 */
+    /** TV: whether the rightmost column (days) holds focus: the cursor is at the panel's right edge, so Right again = jump to the settings button */
     tvRightEdgeFocused: (Boolean) -> Unit = {},
-    /** TV：左退兜底目标（当前分类行）——节目单按左且频道列表为空时跳过去 */
+    /** TV: fallback target for Left (the current category row), used when Left is pressed in the schedule and the channel list is empty */
     tvLeftFallbackFocus: FocusRequester? = null,
     /** Phone: height the open panel's bottom gives up to the catch-up control bar (0 while live).
      *  The channel list and the schedule are centred against that lifted viewport; the closed
@@ -284,8 +286,8 @@ fun ChannelPanel(
     val channelListState = rememberLazyListState()
     // The on-air marker only animates while the panel is actually on screen
     val markerAnimated = if (tvMode) tvInteractive else panelOpen
-    val curRowFocus = remember { FocusRequester() } // TV：OK 开面板聚焦当前频道行
-    val catRowFocus = remember { FocusRequester() } // 当前分类行：频道列左退目标+开面板空列表时的落焦兜底
+    val curRowFocus = remember { FocusRequester() } // TV: opening with OK focuses the current channel row
+    val catRowFocus = remember { FocusRequester() } // current category row: Left lands here from the channel column; focus fallback for an empty list
     // TV original-path memory of the channel column: row-level requesters keyed by uuid + the row
     // the cursor left last (re-used when the panel is re-opened without zapping)
     val chanRowFocuses = remember { mutableMapOf<String, FocusRequester>() }
@@ -298,18 +300,20 @@ fun ChannelPanel(
     // schedule; null = follow the playing channel (cursor in the category column, panel closed).
     var previewUuid by remember { mutableStateOf<String?>(null) }
 
-    // TV：面板打开边沿聚焦（全屏根节点做方向搜索无候选，必须显式落焦；
-    // 菜单键路径的节目单聚焦由 EpgContent 的 tvFocusEpg 处理）
+    // TV: focus is placed on the panel-open edge (a direction search from the full-screen root
+    // finds no candidate, so it has to be explicit; focusing the schedule on the Menu path is
+    // handled by tvFocusEpg in EpgContent)
     LaunchedEffect(panelOpen) {
         if (tvMode && !panelOpen) previewUuid = null // off-stage the schedule tracks the playing channel again
         if (tvMode && panelOpen && !tvFocusEpg) {
-            kotlinx.coroutines.delay(300) // 等滑出动画 + 频道列表定位
+            kotlinx.coroutines.delay(300) // waits for the slide-in animation and the channel list anchoring
             // Re-opened in place: back to the row the cursor left. Otherwise the playing row.
             val last = if (reopenedInPlace) lastFocusedChan?.let { chanRowFocuses[it] } else null
             // requestFocus() returns Unit here; it only reports failure by throwing (target disposed)
             val placed = last?.let { runCatching { it.requestFocus() }.isSuccess } ?: false
-            // 列表为空（如停在收藏空分类）时 curRowFocus 不存在——退回当前分类行，
-            // 否则焦点留在面板外根节点，面板内方向键全部失灵
+            // With an empty list (e.g. resting on an empty Favourites category) curRowFocus does not
+            // exist: fall back to the current category row, otherwise focus stays on the root outside
+            // the panel and no direction key works inside it
             if (!placed && runCatching { curRowFocus.requestFocus() }.isFailure) {
                 runCatching { catRowFocus.requestFocus() }
             }
@@ -325,25 +329,26 @@ fun ChannelPanel(
             .statusBarsPadding(),
     ) {
         Row(modifier = Modifier.weight(1f)) {
-            // ---- 左：分类窄列（常驻）----
-            // 分类列固定顺序：全部 → 央视 → 4K → 卫视 → 本地 → 其他（未知的排后面）
+            // ---- Left: the narrow category column (always composed) ----
+            // Fixed category order: All, CCTV, 4K, Satellite, Local, then Other (unknown ones go last)
             val byCat = remember(channels) { channels.groupBy { it.category.ifBlank { "其他" } } }
             val grouped = remember(byCat) {
                 val order = listOf("央视", "4K", "卫视", "本地", "其他")
                 order.filter { byCat.containsKey(it) }.map { it to byCat[it]!! } +
                     byCat.filterKeys { it !in order }.map { it.key to it.value }
             }
-            // 收藏组（用户自定义，服务端按令牌持久化）固定排在"全部"之后
+            // The Favourites group (user-defined, persisted per token by the server) always comes right after All
             val favList = remember(channels) { channels.filter { it.favorite } }
             val cats = remember(grouped, favList) { listOf("全部" to channels, "收藏" to favList) + grouped }
-            var catSelected by remember { mutableStateOf<String?>(null) } // null = 全部
+            var catSelected by remember { mutableStateOf<String?>(null) } // null = All
             val shown = cats.firstOrNull { it.first == (catSelected ?: "全部") }?.second ?: channels
             val sorted = remember(shown) {
                 shown.sortedBy { it.num.toIntOrNull() ?: Int.MAX_VALUE }
             }
 
-            // 面板打开瞬间定位到当前播放的频道；若当前分类不含该频道，
-            // 自动切到它所属的分类（未知分类兜底回"全部"）再定位。
+            // The moment the panel opens it is anchored to the channel playing; if the current category
+            // does not contain that channel, switch to the one it belongs to (unknown categories fall
+            // back to All) first, then anchor.
             LaunchedEffect(panelOpen) {
                 if (panelOpen) {
                     val cur = current ?: return@LaunchedEffect
@@ -358,11 +363,11 @@ fun ChannelPanel(
                         val cat = cur.category.ifBlank { "其他" }
                         val listNow = catSelected?.let { byCat[it] } ?: channels
                         if (listNow.none { it.uuid == cur.uuid }) {
-                            // 切到所属分类；不在已知分类里则回"全部"（永远包含）
+                            // Switch to the channel's own category, or back to All if it is in none (All always contains it)
                             catSelected = byCat.keys.firstOrNull { it == cat }
-                            kotlinx.coroutines.delay(50) // 等 catSelected 重组生效
+                            kotlinx.coroutines.delay(50) // waits for the catSelected recomposition
                         }
-                        // 滚动目标现场计算，不依赖 remember(sorted) 的重组时序
+                        // The scroll target is computed on the spot, independent of when remember(sorted) recomposes
                         val target = (catSelected?.let { byCat[it] } ?: channels)
                             .sortedBy { it.num.toIntOrNull() ?: Int.MAX_VALUE }
                         val idx = target.indexOfFirst { it.uuid == cur.uuid }
@@ -378,7 +383,7 @@ fun ChannelPanel(
                 }
             }
 
-            // TV：焦点浏览分类即实时预览（列表跟随刷新、滚到顶），无需 OK 确认
+            // TV: browsing the categories with the cursor previews them live (the list follows and scrolls to its top); no OK needed
             LaunchedEffect(catSelected) {
                 if (tvMode && panelOpen) channelListState.scrollToItem(0)
             }
@@ -386,7 +391,7 @@ fun ChannelPanel(
                 modifier = Modifier
                     .width(56.dp)
                     .fillMaxHeight()
-                    // 不挂 focusRestorer：无历史时它会拒绝焦点进入（首次 LEFT 进不来）
+                    // No focusRestorer here: with no history it refuses to let focus in (the first LEFT never enters)
                     .onFocusChanged {
                         tvLeftEdgeFocused(it.hasFocus)
                         // TV: browsing categories replaces the channel list, so the programme
@@ -415,7 +420,7 @@ fun ChannelPanel(
                             .then(if (active) Modifier.focusRequester(catRowFocus) else Modifier)
                             .onFocusChanged {
                                 focused = it.isFocused
-                                // TV：焦点即选择——浏览到哪个分类右侧立即预览（焦点不跳走）
+                                // TV: the cursor is the selection: whichever category it rests on is previewed on the right at once (focus does not jump away)
                                 if (tvMode && it.isFocused && tvInteractive) {
                                     catSelected = if (cat == "全部") null else cat
                                 }
@@ -435,11 +440,12 @@ fun ChannelPanel(
                 }
             }
 
-            // ---- 右：频道列表 ⇄ 节目单（当前频道的下一级）----
-            // 中列：频道列表（点任意频道即换台，节目单跟随）
-            // ---- 二级：频道列表（按频道号排序，常驻）----
-            // 原路返回（手写）：记录最后聚焦的频道行，焦点从别的列回到本列时恢复它。
-            // （focusRestorer 在此 Compose 版本与 LazyColumn 组合会崩溃/拒绝进入，弃用）
+            // ---- Right: channel list <-> schedule (the level below the current channel) ----
+            // Middle column: the channel list (tapping any channel zaps to it; the schedule follows)
+            // ---- Second level: the channel list (sorted by channel number, always composed) ----
+            // Returning the way it came (hand-written): the last focused channel row is remembered and
+            // restored when focus comes back to this column from another one.
+            // (focusRestorer crashes with, or refuses to enter, a LazyColumn in this Compose version, so it is not used)
             // (chanRowFocuses / lastFocusedChan live at the top of the panel: the open-focus logic needs them)
             var chanColHadFocus by remember { mutableStateOf(false) }
             // "Original path" only applies when the cursor comes back from a sibling column within
@@ -449,8 +455,10 @@ fun ChannelPanel(
             // playing row lands mid-list.
             var chanFirstFocus by remember(panelOpen) { mutableStateOf(true) }
             val chanScope = rememberCoroutineScope()
-            // TV：按左不走几何搜索（频道行与分类行 y 对齐无语义，会误落"全部"并切走列表）——
-            // KeyDown 吞掉、KeyUp 直接聚焦当前分类行（catRowFocus），落点恒为所属分类
+            // TV: Left does not use the geometric search (channel rows lining up with category rows by y
+            // means nothing, and it would land on All and switch the list away): KeyDown is swallowed and
+            // KeyUp focuses the current category row (catRowFocus) directly, always landing on the
+            // channel's own category
             var chanLeftArmed by remember { mutableStateOf(false) }
             LazyColumn(
                 state = channelListState,
@@ -546,17 +554,17 @@ fun ChannelPanel(
                             }
                             .then(
                                 if (tvMode) {
-                                    // OK 短按=换台；按住 400ms=收藏（定时器触发，与手机端 onPress 同构，
-                                    // 不依赖 KeyUp 到达时序）
+                                    // OK short press = zap to the channel; holding it for 400ms = favourite (timer-driven, the
+                                    // same as onPress on the phone; does not depend on when KeyUp arrives)
                                     (if (isCur) Modifier.focusRequester(curRowFocus) else Modifier)
                                         .focusable(tvInteractive)
                                         .onPreviewKeyEvent { e ->
                                             val isOk = e.key == Key.DirectionCenter || e.key == Key.Enter
                                             when {
-                                                // 长按状态机（与真遥控器/键盘 auto-repeat 兼容）：
-                                                //  - 首个 KeyDown（repeatCount==0）开启 350ms 计时并标记手势未完结
-                                                //  - repeat KeyDown 只吞掉，不重置计时
-                                                //  - KeyUp 在 350ms 内=短按（换台），之后=长按已由计时器触发
+                                                // Long-press state machine (works with real remotes and keyboard auto-repeat):
+                                                //  - the first KeyDown (repeatCount == 0) starts a 350ms timer and marks the gesture unfinished
+                                                //  - repeated KeyDowns are only swallowed; the timer is not reset
+                                                //  - a KeyUp within 350ms = short press (zap); after that the timer has already fired the long press
                                                 e.type == KeyEventType.KeyDown && isOk && e.nativeKeyEvent.repeatCount == 0 -> {
                                                     longFired = false
                                                     timerActive = true
@@ -611,7 +619,7 @@ fun ChannelPanel(
                                 )
                             }
                         }
-                        // 分辨率角标：4K / HD（超清档）；标清不标
+                        // Resolution badge: 4K / HD (the UHD tier); SD gets none
                         when {
                             ch.resolutions.any { it.name.contains("4K") } -> "4K"
                             ch.resolutions.any { it.name.contains("超清") || it.name.contains("高清") } -> "HD"
@@ -624,7 +632,7 @@ fun ChannelPanel(
                     }
                 }
             }
-            // 右列：当前频道节目单（常驻，换台自动跟随）
+            // Right column: the current channel's schedule (always composed, follows every zap)
             EpgContent(
                 vm = vm,
                 epgPrograms = epgPrograms,
@@ -662,11 +670,11 @@ fun EpgContent(
     tvFocusEpg: Boolean = false,
     tvInteractive: Boolean = true,
     tvRightEdgeFocused: (Boolean) -> Unit = {},
-    /** TV：左退兜底目标（当前分类行）——节目单按左且频道列表为空时跳过去 */
+    /** TV: fallback target for Left (the current category row), used when Left is pressed in the schedule and the channel list is empty */
     tvLeftFallbackFocus: FocusRequester? = null,
-    /** TV：光标停着的频道行——节目单改为预览它（null = 跟正在播放的频道） */
+    /** TV: the channel row the cursor rests on: the schedule previews it instead (null = follow the channel playing) */
     tvOwner: Channel? = null,
-    /** TV：把焦点拉回光标来的那个频道行（节目单列有焦点时要换数据，得先把焦点挪走） */
+    /** TV: pulls focus back to the channel row the cursor came from (to swap the data while the schedule column has focus, focus has to leave it first) */
     tvPullBack: (() -> Unit)? = null,
     /** Phone: the open panel's bottom lift for the catch-up control bar (0 while live); see
      *  ChannelPanel's bottomLift */
@@ -684,9 +692,9 @@ fun EpgContent(
     val fmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
     // The on-air marker only animates while the panel is actually on screen
     val markerAnimated = if (tvMode) tvInteractive else panelOpen
-    val playingRowFocus = remember { FocusRequester() } // TV：菜单键聚焦正在播的节目行
+    val playingRowFocus = remember { FocusRequester() } // TV: Menu focuses the programme on air
 
-    // TV：菜单键进入 → 等列表定位到正在播后聚焦该行（行是懒组合，重试至可聚焦）
+    // TV: entered by Menu: once the list is anchored on the programme on air, focus that row (rows are composed lazily, so retry until it can take focus)
     LaunchedEffect(panelOpen, tvFocusEpg) {
         if (tvMode && panelOpen && tvFocusEpg) {
             repeat(10) {
@@ -696,10 +704,11 @@ fun EpgContent(
         }
     }
 
-    // 分钟级时钟：驱动"正在播"行的实时高亮迁移
+    // Minute-granularity clock: moves the "on air" highlight from row to row as time passes
     var nowSec by remember { mutableStateOf(System.currentTimeMillis() / 1000) }
-    // TV：焦点首次进入节目单 → 转投定位行（正在播/正在看的节目）；
-    // 同一面板会话只锚一次——从日期列返回不重置，浏览位置得以保持
+    // TV: the first time focus enters the schedule it is handed to the anchor row (the programme
+    // on air / being watched); once per panel session, so returning from the day column does not
+    // reset it and the browsing position is kept
     var epgColFocused by remember { mutableStateOf(false) }
     var anchorDone by remember { mutableStateOf(false) }
     // TV: the cursor was pulled out of the programme list for a schedule swap and has to be
@@ -727,9 +736,11 @@ fun EpgContent(
     }
 
     Row(modifier = modifier) {
-        // 双栏级联 —— 左侧当日节目（默认今天并定位正在播），右侧窄日期列；
-        // 切换日期时节目列表从日期列左边缘继续向左推出
-        // 日期列顺序：明天（预告）、今天、昨天、前天 … 往前 7 天（服务端回看窗口）
+        // Two cascading columns: the day's programmes on the left (today by default, anchored on the
+        // one on air) and the narrow day column on the right; switching day pushes the programme list
+        // further left from the day column's left edge.
+        // Day column order: tomorrow (preview), today, yesterday, the day before ... 7 days back (the
+        // server's catch-up window)
         val dates = remember {
             val cal = Calendar.getInstance()
             val fmtFull = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
@@ -749,7 +760,7 @@ fun EpgContent(
                 triple(off, when (off) { 0 -> "今天"; -1 -> "昨天"; -2 -> "前天"; else -> null })
             }
         }
-        // 当前选中日期；null = 今天（默认）。换台重置回今天。
+        // The selected day; null = today (the default). A zap resets it to today.
         var dateSelected by remember(ownerUuid, current?.uuid) { mutableStateOf<String?>(null) }
         val todayFull = dates[1].second
         val sel = dateSelected ?: todayFull
@@ -795,7 +806,7 @@ fun EpgContent(
             ).also { listStateHolder[0] = it }
         }
 
-        // 该频道的所选日期（null=今天）。TV 光标预览等光标停稳再加载。
+        // The channel's selected day (null = today). A TV cursor preview waits for the cursor to settle before loading.
         LaunchedEffect(ownerUuid, dateSelected) {
             owner?.let {
                 if (previewing) kotlinx.coroutines.delay(EPG_PREVIEW_SETTLE_MS)
@@ -813,7 +824,7 @@ fun EpgContent(
             }
         }
 
-        // 面板打开期间每 30 秒重拉当前日期（配合服务端按需刷新，回看角标分钟级出现）
+        // While the panel is open, re-fetch the current day every 30s (with the server's on-demand refresh, catch-up badges show up within minutes)
         LaunchedEffect(ownerUuid, sel) {
             while (true) {
                 kotlinx.coroutines.delay(30_000)
@@ -850,7 +861,7 @@ fun EpgContent(
         }
 
         Row(modifier = Modifier.weight(1f)) {
-            // ---- 左：当日节目列表（从日期列左边缘推出）----
+            // ---- Left: the day's programme list (pushed out from the day column's left edge) ----
             AnimatedContent(
                 targetState = sel,
                 transitionSpec = {
@@ -861,9 +872,10 @@ fun EpgContent(
             ) { d ->
                 val meta = dates.firstOrNull { it.second == d }
                 Column(modifier = Modifier.fillMaxSize()) {
-                    // 完整日期信息集中在左栏头部。TV 端前面再冠以频道名：光标预览别的频道后，
-                    // 这一栏不再属于正在播放的那个频道。名字跟随屏幕上的数据（epgChannel）
-                    // 而不是请求的对象，加载失败时也不会张冠李戴；预览别的频道时用主题色。
+                    // The full date sits in the left column's header. On TV the channel name is put in front of
+                    // it: once the cursor previews another channel, this column no longer belongs to the channel
+                    // playing. The name follows the data on screen (epgChannel), not the requested one, so it is
+                    // never mislabelled when a load fails; it takes the primary colour while previewing.
                     val shownName = if (tvMode) vm.channels.value.firstOrNull { it.uuid == shownUuid }?.name else null
                     val previewShown = tvMode && shownUuid != null && shownUuid != current?.uuid
                     Text(
@@ -887,17 +899,17 @@ fun EpgContent(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    // 原路返回（手写）：记录最后聚焦的节目行，回到本列时恢复
+                    // Returning the way it came (hand-written): the last focused programme row is remembered and restored when focus comes back to this column
                     val progRowFocuses = remember { mutableMapOf<String, FocusRequester>() }
                     var lastFocusedProg by remember { mutableStateOf<String?>(null) }
                     var progColHadFocus by remember { mutableStateOf(false) }
                     // As with the channel column: no "original path" on the first focus of a panel
                     // session — that one belongs to the anchor on the playing programme row
                     var progFirstFocus by remember(panelOpen) { mutableStateOf(true) }
-                    // 本次按键导致焦点进入本列（区别于"卡在本列没动"——后者才触发左退兜底）
+                    // Whether this key press brought focus into this column (as opposed to being stuck here unmoved, which is what triggers the Left fallback)
                     var enteredThisPress by remember { mutableStateOf(false) }
                     val progScope = rememberCoroutineScope()
-                    // 换成别的频道的节目单后，这一列记住的节目行属于上一份，作废
+                    // Once another channel's schedule replaces this one, the programme row this column remembered belongs to the previous schedule and is discarded
                     LaunchedEffect(ownerUuid) {
                         lastFocusedProg = null
                         enteredThisPress = false
@@ -920,14 +932,16 @@ fun EpgContent(
                                 }
                                 progColHadFocus = st.hasFocus
                             }
-                            // 左退兜底：KeyUp 冒泡回到本列=焦点没移动（频道列表为空无处去），
-                            // 跳到分类列当前行，层退链不断（正常左移时 KeyUp 路径不含本列，不触发）
+                            // Left fallback: a KeyUp bubbling back up to this column means focus did not move (the
+                            // channel list is empty, so there was nowhere to go): jump to the category column's current
+                            // row so the chain of level exits is unbroken (on a normal move left the KeyUp path does not
+                            // include this column, so it does not trigger)
                             .onKeyEvent { e ->
                                 if (tvMode && tvLeftFallbackFocus != null &&
                                     e.type == KeyEventType.KeyUp && e.key == Key.DirectionLeft
                                 ) {
                                     if (enteredThisPress) {
-                                        // 这次的 LEFT 正是把焦点带进本列的按键，不是卡住——放行
+                                        // This LEFT is the very key that brought focus into the column, not a stuck one: let it through
                                         enteredThisPress = false
                                         false
                                     } else {
@@ -984,7 +998,7 @@ fun EpgContent(
                                                 .onPreviewKeyEvent { e ->
                                                     val isOk = e.key == Key.DirectionCenter || e.key == Key.Enter
                                                     when {
-                                                        // 吞掉 KeyDown 防误触发，KeyUp 短按播放回看
+                                                        // Swallow KeyDown to avoid misfires; the short press on KeyUp plays the catch-up
                                                         e.type == KeyEventType.KeyDown && isOk -> true
                                                         e.type == KeyEventType.KeyUp && isOk -> {
                                                             if (catchup != null) onPlayCatchup(p); true
@@ -1024,11 +1038,14 @@ fun EpgContent(
                 }
             }
 
-            // ---- 右：日期窄列（仅短标签；固定 9 项不满屏，禁用拖动避免多余滚动）----
-            // TV：日期列是面板最右栏，按右键显式跳到面板外的设置按钮
-            // （默认方向搜索跨不过这段距离，focusProperties 手动指定出口）
-            // TV：日期列是面板右缘，hasFocus 上报——右缘再按右键=跳设置按钮
-            // 原路返回（手写）：记录最后聚焦的日期行
+            // ---- Right: the narrow day column (short labels only; a fixed 9 items that do not fill
+            // the screen, with dragging disabled so there is no stray scrolling) ----
+            // TV: the day column is the panel's rightmost one; Right jumps explicitly to the settings
+            // button outside the panel (the default direction search cannot cover that distance;
+            // focusProperties names the exit by hand)
+            // TV: the day column is the panel's right edge, reported through hasFocus: Right again at
+            // the edge = jump to the settings button
+            // Returning the way it came (hand-written): the last focused day row is remembered
             // The day on the player, marked in this column like the playing channel in its list:
             // today while live, otherwise the catch-up programme's own day
             val dayFmt = remember { SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()) }

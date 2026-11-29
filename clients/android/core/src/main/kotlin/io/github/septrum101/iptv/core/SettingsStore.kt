@@ -53,8 +53,9 @@ class SettingsStore(private val context: Context) {
         }
     }
 
-    /** 只清连接配置（服务器/令牌/上次频道），保留显示偏好（时钟/电量）。
-     *  keepServer=true 时保留服务器地址——TV 解绑重配对时免于用 D-pad 重输 URL。 */
+    /** Clears the connection settings only (server/token/last channel) and keeps the display
+     *  preferences (clock/battery). keepServer=true also keeps the server address, so unpairing and
+     *  re-pairing a TV does not mean retyping the URL on a D-pad. */
     suspend fun clearCredentials(keepServer: Boolean = false) {
         context.dataStore.edit { p ->
             if (!keepServer) p.remove(KEY_SERVER)

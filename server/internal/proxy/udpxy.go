@@ -28,10 +28,10 @@ type Udpxy struct {
 type mcastGroup struct {
 	owner   *Udpxy
 	host    string
-	groupIP net.IP // 本组多播地址（readLoop 按 dst 过滤防串流）
+	groupIP net.IP // this group's multicast address (readLoop filters by it to keep foreign streams out)
 	conn    *net.UDPConn
 
-	rxPkts  atomic.Int64 // 收包统计（描点：上游断供诊断）
+	rxPkts  atomic.Int64 // packets received (a probe point for diagnosing an upstream outage)
 	rxBytes atomic.Int64
 
 	mu     sync.Mutex
@@ -97,8 +97,9 @@ func (u *Udpxy) Serve(w http.ResponseWriter, r *http.Request, host, channelName 
 		flusher.Flush()
 	}
 
-	// 单客户端写超时：隧道/弱网客户端 TCP 窗口卡死时，无超时的 Write 会永久阻塞
-	// （会话泄漏、组无法回收）。15s 无进展即判死断开。
+	// Per-client write timeout: when a client behind a tunnel or on a weak network has its TCP
+	// window stuck, a Write without timeout blocks forever (the session leaks and the group is
+	// never reclaimed). 15s without progress counts as dead and the client is disconnected.
 	rc := http.NewResponseController(w)
 
 	ctx := r.Context()
@@ -109,8 +110,9 @@ func (u *Udpxy) Serve(w http.ResponseWriter, r *http.Request, host, channelName 
 	defer firstPacket.Stop()
 	gotFirst := false
 
-	// 写路径描点：10s 汇总一次写出速率；单次 Write >500ms 告警（TCP 发送缓冲堆积，
-	// 对端收不动——客户端"转圈但服务端看似正常"时定位是哪一侧卡住）
+	// Write-path probe: the write rate is summarised every 10s; a single Write taking >500ms is
+	// logged (the TCP send buffer is piling up because the peer cannot keep up; this tells which
+	// side is stuck when the client is spinning while the server looks fine)
 	var wBytes int64
 	var wSlow, wOps int
 	lastStats := time.Now()
@@ -120,8 +122,9 @@ func (u *Udpxy) Serve(w http.ResponseWriter, r *http.Request, host, channelName 
 		case <-ctx.Done():
 			return
 		case <-session.Done():
-			// 同令牌的新播放请求（换台）踢掉了本会话：立即停流。即使旧 TCP
-			// 连接因隧道丢包半死（RST 丢失），也能立刻释放带宽与组播订阅。
+			// A new play request with the same token (a channel switch) has kicked this session: stop the
+			// stream at once. Even when the old TCP connection is half dead from tunnel packet loss (the
+			// RST was lost), this releases the bandwidth and the multicast subscription right away.
 			log.Infof("session %s tok=%d kicked (token switched channel), served %.1fMB", session.ID, tokenID, float64(session.Bytes())/1e6)
 			return
 		case pkt, ok := <-sub:
@@ -188,12 +191,15 @@ func (u *Udpxy) acquire(target string) *mcastGroup {
 	}
 	g.conn = conn
 	_ = conn.SetReadBuffer(1 << 20)
-	// 防“串流”：Go 的 ListenMulticastUDP bind 的是 wildcard(0.0.0.0:port)，而 Linux
-	// 对 wildcard socket 默认 IP_MULTICAST_ALL=1——会收到本机 join 的所有组播组的包，
-	// 不只是本组。多频道并发时每个组的包被复制进所有组的 socket，fan-out 后每路 HTTP
-	// 流混入其他频道的 TS（实测同 PID 双 CC 交织、音频 PTS 双时间基横跳 26s，客户端
-	// 解码错乱/转圈/SEGV）。显式关闭（IP_MULTICAST_ALL=49；非 Linux 平台无此选项，
-	// setsockopt 报错忽略，由 readLoop 的 dst 过滤兜底）。
+	// Guard against streams crossing over: Go's ListenMulticastUDP binds a wildcard socket
+	// (0.0.0.0:port), and Linux defaults wildcard sockets to IP_MULTICAST_ALL=1, so such a socket
+	// would receive the packets of every multicast group joined on this host, not only its own.
+	// With several channels streaming at once each group's packets are copied into every group's
+	// socket, and after the fan-out every HTTP stream ends up with other channels' TS mixed in
+	// (measured: two interleaved CCs on the same PID, audio PTS jumping between two time bases by
+	// 26s; the client decodes garbage, spins or SEGVs). So it is switched off explicitly
+	// (IP_MULTICAST_ALL=49; other platforms have no such option, the setsockopt error is ignored
+	// and readLoop's dst filtering is the fallback).
 	if raw, err := conn.SyscallConn(); err == nil {
 		_ = raw.Control(func(fd uintptr) {
 			_ = syscall.SetsockoptInt(int(fd), syscall.IPPROTO_IP, 49 /* IP_MULTICAST_ALL */, 0)
@@ -244,8 +250,9 @@ func (g *mcastGroup) readLoop() {
 		if n == 0 {
 			continue
 		}
-		// 串流兜底防御：wildcard bind + IP_MULTICAST_ALL 语义下他组的包可能误投递到
-		// 本 socket（IP_MULTICAST_ALL 关闭失败的平台），按包目的地址精确丢弃。
+		// Fallback against streams crossing over: with a wildcard bind and IP_MULTICAST_ALL semantics,
+		// another group's packets can be delivered to this socket by mistake (on platforms where
+		// IP_MULTICAST_ALL could not be switched off); they are dropped by their exact destination.
 		if cm != nil && cm.Dst != nil && !cm.Dst.Equal(g.groupIP) {
 			continue
 		}
@@ -280,8 +287,9 @@ func (g *mcastGroup) subscribe() chan []byte {
 	if g.closed {
 		return nil
 	}
-	// 4096 包 ≈ 5.4MB ≈ 10Mbps 码率下 4 秒的余量：隧道/弱网客户端的写抖动
-	// 不至于立刻触发丢包（此前 256 包仅 0.27s，隧道客户端极易花屏/卡顿）。
+	// 4096 packets is about 5.4MB, i.e. 4 seconds of headroom at a 10Mbps bitrate, so the write
+	// jitter of tunnelled or weak-network clients does not drop packets straight away (the former
+	// 256 packets were only 0.27s, and tunnelled clients broke up and stalled very easily).
 	sub := make(chan []byte, 4096)
 	g.subs[sub] = struct{}{}
 	return sub
@@ -296,8 +304,9 @@ func (g *mcastGroup) unsubscribe(sub chan []byte) {
 	if !last {
 		return
 	}
-	// 释放前重验：上面判定 empty 与此处之间，可能有新订阅者进入（竞态窗口）。
-	// 有则放弃释放，组继续服务新订阅者——否则新订阅者会被 close 误杀（闪断）。
+	// Re-check before releasing: a new subscriber may have arrived between the empty check above
+	// and this point (a race window). If so, skip the release and keep the group serving the
+	// newcomer; otherwise the close would kill the newcomer's stream by mistake (a brief cut).
 	if g.closeIfEmpty() {
 		u_removeFromOwner(g)
 	}
@@ -318,12 +327,13 @@ func (g *mcastGroup) closeIfEmpty() bool {
 	g.subs = make(map[chan []byte]struct{})
 	g.mu.Unlock()
 
-	// 只 Close 不置 nil：readLoop 无锁持有 g.conn 并发 Read（Close 会唤醒它退出），
-	// nil 赋值与之构成数据竞争，且会让 readLoop 下一轮 nil deref panic 拖崩整个进程。
+	// Close only, without setting it to nil: readLoop reads g.conn concurrently without a lock
+	// (the Close wakes it so it exits). Assigning nil would be a data race with that, and would
+	// make readLoop deref nil and panic on its next round, taking the whole process down.
 	if conn != nil {
 		_ = conn.Close()
 	}
-	for sub := range subs { // 本路径下 subs 必空；保留循环以防未来语义变化
+	for sub := range subs { // subs is necessarily empty on this path; the loop is kept in case the semantics change later
 		close(sub)
 	}
 	return true

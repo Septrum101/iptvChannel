@@ -170,10 +170,11 @@ func (s *Server) v2ChannelPlay(c echo.Context) error {
 		return echo.NewHTTPError(http.StatusServiceUnavailable, "直播代理未启用")
 	}
 
-	// 换台必经此接口：立即踢掉该设备令牌的旧直播会话。旧 TCP 连接可能因
-	// 隧道丢包半死（RST 未送达），服务端会继续向死对端推流——双流打满出口
-	// 带宽导致新流饥饿（客户端表现为缓冲）。按令牌踢单设备会话，不影响
-	// 其他设备。
+	// Every channel switch goes through this endpoint: it kicks the device token's old live session
+	// at once. The old TCP connection may be half dead from tunnel packet loss (the RST never
+	// arrived) while the server keeps streaming to the dead peer, and two streams saturate the
+	// uplink so the new one starves (the client just shows a buffer). The kick is per token, so it
+	// only hits this device's session and leaves other devices alone.
 	if tok := tokenFrom(c); tok != nil {
 		s.mgr.CloseByToken(tok.ID, proxy.KindLive)
 	}
@@ -268,7 +269,7 @@ func (s *Server) v2Now(c echo.Context) error {
 				continue
 			}
 			found := false
-			// 跨午夜节目（如 23:50-00:30）存在前一天的桶里，今天没命中再查昨天。
+			// A programme that straddles midnight (e.g. 23:50-00:30) lives in the previous day's bucket, so yesterday is searched when today has no hit.
 			for _, date := range []string{today, yesterday} {
 				programs, err := s.st.LoadEPG(ch.UUID, date)
 				if err != nil {

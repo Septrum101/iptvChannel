@@ -17,7 +17,7 @@ class IptvRepository {
 
     val configured: Boolean get() = api != null && token.isNotBlank()
 
-    /** 空配置视为"未配置"：重置仓库（退出登录用），避免拿旧令牌继续发请求。 */
+    /** Blank settings count as "not configured": the repository is reset (for logging out), so no further requests go out with the old token. */
     fun configure(serverUrl: String, token: String) {
         if (serverUrl.isBlank() || token.isBlank()) {
             this.api = null
@@ -49,7 +49,7 @@ class IptvRepository {
         runCatching { requireApi().favorites(token) }
     }
 
-    /** 当前各频道正在播放的节目（服务端 30s 缓存） */
+    /** The programme on air now on every channel (cached for 30s by the server) */
     suspend fun now(): Result<Map<String, NowProgram>> = withContext(Dispatchers.IO) {
         runCatching { requireApi().now(token) }
     }
@@ -70,7 +70,7 @@ class IptvRepository {
     suspend fun tvCode(): Result<TvCodeResp> =
         runCatching { requireApi().tvCode(token) }
 
-    /** 兑换电视配对码；serverUrl 单独传入，电视端尚未 configure 时也可调用。
+    /** Redeems a TV pairing code; serverUrl is passed in separately, so this also works before the TV end has called configure.
      *  Scheme-less input gets http:// prefixed so Retrofit's baseUrl doesn't throw.
      *  HTTP 404 (code rejected) is surfaced as [InvalidPairingCodeException] so callers
      *  can tell "wrong code" from connectivity failures. */

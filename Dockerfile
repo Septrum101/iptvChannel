@@ -1,13 +1,13 @@
-# 1. 管理后台前端构建（输出到 go:embed 目录）
+# 1. Build the admin console front end (output goes to the go:embed directory)
 FROM node:20-alpine AS web
 WORKDIR /src
 COPY server/web/package.json server/web/package-lock.json ./web/
 RUN cd web && npm ci
 COPY server/web/ ./web/
 RUN cd web && npm run build
-# 产物：/src/internal/server/web/dist
+# Output: /src/internal/server/web/dist
 
-# 2. Go 构建（嵌入前端产物）
+# 2. Build the Go binary (embeds the front-end output)
 FROM golang:alpine AS builder
 ARG VERSION=dev
 
@@ -22,7 +22,7 @@ RUN go build -trimpath -ldflags="-s -w \
     -X 'github.com/Septrum101/iptvChannel/internal/config.version=$VERSION' \
     " -o iptvChannel .
 
-# 3. 运行时
+# 3. Runtime image
 FROM alpine
 
 RUN apk update --no-cache && apk add --no-cache ca-certificates tzdata
@@ -33,6 +33,6 @@ COPY --from=builder /build/iptvChannel /app/iptvChannel
 VOLUME /app/data
 EXPOSE 8888
 
-# 直播代理需要接收 IPTV 组播，请使用 host 网络或 macvlan：
+# The live proxy has to receive IPTV multicast, so use host networking or macvlan:
 #   docker run -d --network host -v /path/data:/app/data ghcr.io/septrum101/iptvchannel:latest
 ENTRYPOINT ["/app/iptvChannel"]

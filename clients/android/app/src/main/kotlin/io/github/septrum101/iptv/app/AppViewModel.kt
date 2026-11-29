@@ -32,10 +32,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val repo = IptvRepository()
 
     val settings = mutableStateOf(Settings("", ""))
-    /** 配置是否已从磁盘加载完成（避免已配置用户看到登录页闪现）。 */
+    /** Whether the settings have been read from disk yet (so paired users never see the login page flash). */
     val ready = mutableStateOf(false)
 
-    /** 上次观看的频道（启动直进播放器用）。 */
+    /** The channel watched last, so a cold start can go straight to the player. */
     val bootChannel = mutableStateOf<String?>(null)
 
     private val _channels = MutableStateFlow<List<Channel>>(emptyList())
@@ -60,19 +60,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val currentChannel = mutableStateOf<Channel?>(null)
     val playUrl = mutableStateOf<String?>(null)
     val isLive = mutableStateOf(true)
-    /** 正在回看的节目（null=直播）：面板节目单定位/高亮跟它走。 */
+    /** The programme being caught up on (null = live): the panel's schedule positions and highlights follow it. */
     val catchupProgram = mutableStateOf<Program?>(null)
-    val epgDate = mutableStateOf<String?>(null) // null = 今天
-    /** 当前 _epg 属于哪个频道（换台后等待新数据时的归属校验） */
+    val epgDate = mutableStateOf<String?>(null) // null = today
+    /** The channel the current _epg belongs to (checked while new data is awaited after a zap) */
     val epgChannel = mutableStateOf<String?>(null)
 
-    /** 当前列表顺序的播放队列，用于播放页上/下一个换台 */
+    /** The play queue in list order, for next/previous channel from the player */
     val playQueue = mutableStateOf<List<Channel>>(emptyList())
 
     private val todayFmt = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
 
-    /** 用已加载的当日节目单本地换算当前节目（start<=now<end）回填 nowMap。
-     *  每日 2 次同步的 EPG 是整日时刻表，当天内不会过期，纯本地匹配即可热更。 */
+    /** Fills nowMap from the loaded day's schedule: the programme on air is the one with
+     *  start <= now < end. The EPG is synced twice a day and is a whole-day timetable, so it
+     *  never goes stale within the day, and a purely local match is enough to keep this current. */
     private fun updateNowFromEpg(uuid: String, programs: List<Program>) {
         val now = System.currentTimeMillis() / 1000
         val cur = programs.firstOrNull { it.start <= now && now < it.end } ?: return
@@ -81,7 +82,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private var lastNowAt = 0L
 
-    /** 立即拉全量当前节目（打开菜单等边缘触发用）；30s 节流对齐服务端 /now 缓存。 */
+    /** Fetches every channel's current programme at once (for edge triggers such as opening the menu); throttled to 30s to match the server's /now cache. */
     fun refreshNow(force: Boolean = false) {
         val t = System.currentTimeMillis()
         if (!force && t - lastNowAt < 30_000) return
@@ -112,7 +113,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         viewModelScope.launch {
-            // 停留同频道时节目随时间推进切换：30s 用已加载的节目单本地重算当前频道，零网络。
+            // Programmes roll over while the user stays on one channel: every 30s the current channel
+            // is recomputed from the loaded schedule, with no network.
             while (isActive) {
                 delay(30_000)
                 val ch = currentChannel.value ?: continue
@@ -123,7 +125,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         viewModelScope.launch {
-            // /now 低频兜底：刷新列表里其余频道的当前节目（全量一次返回，服务端 30s 缓存）。
+            // /now as the low-frequency fallback: refreshes the other channels' current programmes (one
+            // full response; the server caches it for 30s).
             while (isActive) {
                 delay(300_000)
                 if (settings.value.configured) refreshNow()
@@ -131,18 +134,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** 保存连接配置（服务器/令牌）；flow 会自动回推 settings，repo 随之重配。 */
+    /** Saves the connection settings (server/token); the flow pushes settings again and the repository is reconfigured from it. */
     fun saveConnection(serverUrl: String, token: String) {
         viewModelScope.launch { store.save(serverUrl, token) }
     }
 
-    /** 保存播放器显示开关（时钟/电量）。 */
+    /** Saves the player display switches (clock/battery). */
     fun saveDisplay(showClock: Boolean, showBattery: Boolean) {
         viewModelScope.launch { store.saveDisplay(showClock, showBattery) }
     }
 
-    /** 退出登录：清空持久化凭据与内存状态（保留显示偏好），由调用方导航回登录页。
-     *  keepServer=true 时保留服务器地址——TV 重新配对只用数字键，免于 D-pad 重输 URL。 */
+    /** Logs out: clears the stored credentials and the in-memory state (display preferences are
+     *  kept); the caller navigates back to the login page. keepServer=true also keeps the server
+     *  address, so re-pairing a TV only takes the digits and the URL need not be retyped on a D-pad. */
     fun logout(keepServer: Boolean = false) {
         viewModelScope.launch {
             store.clearCredentials(keepServer)
@@ -297,7 +301,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun applyEpg(uuid: String, resp: EpgResp) {
         epgChannel.value = uuid
         _epg.value = resp
-        // 选台即热更：当日节目单已在手，本地匹配立即回填，不等 /now 兜底轮询。
+        // Update on selection: the day's schedule is already in hand, so match locally and fill in
+        // now at once, instead of waiting for the /now fallback poll.
         if (resp.date == todayFmt.format(Date())) updateNowFromEpg(uuid, resp.programs)
     }
 
@@ -322,8 +327,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** 回看某节目（HLS 直连 CDN）。记住节目本体：面板节目单定位/高亮跟它走。
-     *  节目属于屏幕上节目单的频道：TV 上光标可能只是停在别的频道上，点它的回看就是换到那个频道。 */
+    /** Watches a programme on catch-up (HLS straight from the CDN). The programme itself is
+     *  remembered: the panel's schedule positions and highlights follow it. The programme belongs
+     *  to the channel whose schedule is on screen, which on TV may only be where the cursor rests:
+     *  watching its catch-up means switching to that channel. */
     fun playCatchup(program: Program) {
         val url = program.catchupUrl ?: return
         // The programme belongs to the channel whose schedule is on screen. On TV that can be a
@@ -343,8 +350,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         currentChannel.value?.let { play(it) }
     }
 
-    /** 播放队列内上/下一个频道；返回新频道（无则 null）。
-     *  队列为空时回退全频道列表按频道号排序（TV 上/下键换台走此路径）。 */
+    /** Steps to the previous/next channel in the play queue and returns it (null if there is none).
+     *  With an empty queue it falls back to every channel sorted by number (channel up/down on the
+     *  TV take this path). */
     fun playNeighbor(delta: Int): Channel? {
         val queue = playQueue.value.ifEmpty {
             _channels.value.sortedBy { it.num.toIntOrNull() ?: Int.MAX_VALUE }

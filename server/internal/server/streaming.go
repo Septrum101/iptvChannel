@@ -16,8 +16,9 @@ func (s *Server) handleLive(c echo.Context) error {
 	}
 
 	channelName := s.channelNameByHost(host)
-	// 流式路由不走 tokenMiddleware，须从 ?token= 现场解析——否则会话 TokenID=0，
-	// 换台踢会话（CloseByToken）永远匹配不上，僵尸流问题复现。
+	// The streaming routes do not go through tokenMiddleware, so the token has to be parsed from
+	// ?token= here; otherwise the session's TokenID would be 0, the kick on channel switch
+	// (CloseByToken) would never match, and the zombie-stream problem would be back.
 	tok := s.resolveToken(c)
 	var tokenID int64
 	if tok != nil {

@@ -119,7 +119,7 @@ import java.util.Date
 import java.util.Locale
 
 
-/** 全屏播放页：自绘控制层 + 频道/节目单侧栏 + 设置面板。 */
+/** Full-screen player: an in-house control overlay, the channel/schedule side panel and the settings panel. */
 @Composable
 fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit, onLogout: () -> Unit) {
     val context = LocalContext.current
@@ -129,7 +129,7 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit, onLogout: (
         onDispose { activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
     }
 
-    // 真全屏：沉浸模式隐藏状态栏/导航栏，刘海屏内容延伸到刘海
+    // True full screen: immersive mode hides the status/navigation bars and content extends under the notch
     val view = LocalView.current
     DisposableEffect(view) {
         val window = (view.context as? Activity)?.window
@@ -142,7 +142,7 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit, onLogout: (
                     android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }
         }
-        // 播放期间屏幕常亮，退出播放页恢复
+        // Keep the screen on while playing; restored when leaving the player
         window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         onDispose {
             controller?.show(WindowInsetsCompat.Type.systemBars())
@@ -150,7 +150,7 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit, onLogout: (
         }
     }
 
-    // 24h 时钟（每 20 秒刷新）
+    // 24h clock (refreshed every 20 seconds)
     var clockText by remember { mutableStateOf(SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())) }
     LaunchedEffect(Unit) {
         val fmt = SimpleDateFormat("HH:mm", Locale.getDefault())
@@ -160,7 +160,7 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit, onLogout: (
         }
     }
 
-    // 电量
+    // Battery
     var batteryPct by remember { mutableIntStateOf(-1) }
     DisposableEffect(context) {
         val receiver = object : BroadcastReceiver() {
@@ -180,15 +180,15 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit, onLogout: (
         onDispose { runCatching { context.unregisterReceiver(receiver) } }
     }
 
-    // 界面锁：锁定后隐藏控制层；点击屏幕短暂显示解锁按钮
+    // UI lock: locked hides the controls; a tap on the screen briefly shows the unlock button
     var uiLocked by remember { mutableStateOf(false) }
 
-    // 快捷手势：左半屏上下滑调亮度，右半屏调音量（滑动中显示中央指示条）
+    // Quick gestures: a vertical swipe on the left half adjusts brightness, on the right half volume (a central indicator shows while swiping)
     val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
     val maxVolume = remember { audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC) }
-    var brightness by remember { mutableStateOf(0.5f) } // 窗口级亮度，首次手势时同步系统值
+    var brightness by remember { mutableStateOf(0.5f) } // window-level brightness, synced with the system value on the first gesture
     var volume by remember { mutableStateOf(audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat()) }
-    var gestureIndicator by remember { mutableStateOf<Pair<String, Float>?>(null) } // 名称 to 0..1
+    var gestureIndicator by remember { mutableStateOf<Pair<String, Float>?>(null) } // name to 0..1
     var brightnessSynced by remember { mutableStateOf(false) }
     fun syncBrightnessOnce() {
         if (brightnessSynced) return
@@ -196,7 +196,7 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit, onLogout: (
         brightnessSynced = true
     }
 
-    // 退出确认
+    // Exit confirmation
     var showExitConfirm by remember { mutableStateOf(false) }
     if (showExitConfirm) {
         AlertDialog(
@@ -236,9 +236,9 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit, onLogout: (
     var buffering by remember { mutableStateOf(true) }
     var playerError by remember { mutableStateOf<String?>(null) }
     var catchupProgress by remember { mutableStateOf(0f) }
-    var speedActive by remember { mutableStateOf(false) } // 正在长按 2x
-    var autoRetries by remember { mutableStateOf(0) } // 断流自愈次数（READY 后清零）
-    var holdHandled by remember { mutableStateOf(false) } // 长按后抑制本次点击
+    var speedActive by remember { mutableStateOf(false) } // holding for 2x
+    var autoRetries by remember { mutableStateOf(0) } // stream-recovery attempts (reset on READY)
+    var holdHandled by remember { mutableStateOf(false) } // suppresses the click that follows a long press
     val gestureScope = rememberCoroutineScope()
 
     LaunchedEffect(uuid) {
@@ -261,7 +261,7 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit, onLogout: (
         }
     }
 
-    // 播放器状态监听
+    // Player state listener
     DisposableEffect(player) {
         val p = player
         if (p == null) return@DisposableEffect onDispose {}
@@ -274,8 +274,9 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit, onLogout: (
 
             override fun onPlayerError(error: PlaybackException) {
                 android.util.Log.w("IPTVDBG", "playerError code=${error.errorCodeName} cause=${error.cause?.javaClass?.simpleName}:${error.cause?.message}")
-                // 断流自愈：前 2 次立即快速重连；此后不再立即重连（防 error→重连→error
-                // 循环打爆服务端），由看门狗按退避节奏（12/30/60s）继续自动重连，永不躺平
+                // Stream recovery: the first 2 attempts reconnect at once; after that there is no immediate
+                // reconnect (so an error -> reconnect -> error loop cannot hammer the server) and the watchdog
+                // keeps reconnecting on its back-off schedule (12/30/60s); it never gives up
                 val u: String? = url
                 if (u != null && autoRetries < 2) {
                     autoRetries++
@@ -295,12 +296,16 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit, onLogout: (
         onDispose { p.removeListener(listener) }
     }
 
-    // 播放停滞看门狗：静默断流有两种形态——①BUFFERING 停滞（缓冲圈无限转、服务端已无
-    // 会话）②READY/IDLE 停滞（画面定格，连 onPlayerError 都不抛）。对 playWhenReady 的流
-    // 监测：播放中须 position 与 buffered 双冻结、缓冲中 buffered 冻结才判死——解码慢
-    // （position 停但数据仍在收）不误杀；暂停不监测。
-    // 重连永不放弃但指数退避：连续失败越多重连间隔越长（12s→30s→60s 封顶），READY 清零
-    // ——旧版硬 5 次上限会在弱网窗口后永久躺平（实测宿主网络卡 60s 后恢复、播放器已放弃）
+    // Playback-stall watchdog: a silent stream loss takes two forms: (1) stuck in BUFFERING (the
+    // spinner turns forever while the server no longer has a session) and (2) stuck in READY/IDLE
+    // (a frozen picture, without even an onPlayerError). Streams with playWhenReady are watched:
+    // while playing, both position and buffered must freeze, while buffering only buffered, before
+    // the stream is declared dead, so slow decoding (position stuck while data still arrives) is
+    // not killed by mistake; paused playback is not watched.
+    // Reconnects never give up but back off exponentially: the more failures in a row, the longer
+    // the wait (12s -> 30s -> 60s at most), reset on READY. The old hard cap of 5 attempts gave up
+    // for good after a weak-network window (measured: the host network recovered after 60s and the
+    // player had already quit).
     LaunchedEffect(url) {
         val u = url ?: return@LaunchedEffect
         var stagnant = 0
@@ -326,10 +331,10 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit, onLogout: (
         }
     }
 
-    // 回看进度条 + 时间标签（已播/总时长）
+    // Catch-up seek bar + time labels (elapsed / total)
     var catchupPosMs by remember { mutableStateOf(0L) }
     var catchupDurMs by remember { mutableStateOf(0L) }
-    // 进度条拖动：拖动中显示中央时间指示，松手 seek
+    // Seek bar dragging: the central time indicator shows while dragging; releasing seeks
     var scrubbing by remember { mutableStateOf(false) }
     var scrubMs by remember { mutableStateOf(0L) }
     LaunchedEffect(isLive, url) {
@@ -340,7 +345,7 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit, onLogout: (
             val p = player
             if (p != null) {
                 catchupPosMs = p.currentPosition
-                if (p.duration > 0) { // 上游缺 ENDLIST 时 duration 不解析（服务端已补 ENDLIST 修复），位置时间照走
+                if (p.duration > 0) { // without ENDLIST from upstream the duration is not resolved (the server now appends ENDLIST); the position time still runs
                     catchupProgress = (p.currentPosition.toFloat() / p.duration).coerceIn(0f, 1f)
                     catchupDurMs = p.duration
                 }
@@ -349,13 +354,13 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit, onLogout: (
         }
     }
 
-    // 切换节目/频道时复位倍速状态
+    // Reset the speed state when the programme/channel changes
     LaunchedEffect(url) {
         speedActive = false
         holdHandled = false
     }
 
-    // 控制层 4 秒自动隐藏（锁定时也隐藏；拖动进度条期间不隐藏）
+    // The controls hide by themselves after 4 seconds (also while locked; not while the seek bar is being dragged)
     LaunchedEffect(controlsVisible, playerError, buffering, panelOpen, uiLocked, scrubbing) {
         if (controlsVisible && playerError == null && !buffering && !panelOpen && !uiLocked && !scrubbing) {
             delay(4000)
@@ -381,15 +386,16 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit, onLogout: (
 
     Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
         Box(modifier = Modifier.fillMaxSize()) {
-            // ---- 播放区域（满屏，面板浮于其上）----
-            // 点击任意空白处：弹出侧栏菜单（含控制层）；菜单已开则点空白收起。
-            // 锁定时忽略。回看时长按：2 倍速，松开恢复。
+            // ---- Playback area (full screen; the panels float above it) ----
+            // A tap anywhere on it opens the side panel menu (controls included); with the menu already
+            // open, a tap on empty space closes it. Ignored while locked. On catch-up, holding = 2x speed,
+            // released = back to normal.
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .pointerInput(uiLocked) {
-                        // 左半屏上下滑=亮度，右半屏=音量；锁定时禁用
-                        var dragSide: Int? = null // 0=亮度 1=音量
+                        // A vertical swipe on the left half = brightness, on the right half = volume; disabled while locked
+                        var dragSide: Int? = null // 0 = brightness, 1 = volume
                         detectVerticalDragGestures(
                             onDragStart = { offset ->
                                 dragSide = if (!uiLocked) {
@@ -401,7 +407,7 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit, onLogout: (
                             onDragCancel = { dragSide = null; gestureIndicator = null },
                             onVerticalDrag = { _, dragAmount ->
                                 val side = dragSide ?: return@detectVerticalDragGestures
-                                val delta = -dragAmount / size.height // 上滑为正
+                                val delta = -dragAmount / size.height // swiping up is positive
                                 if (side == 0) {
                                     brightness = (brightness + delta * 1.5f).coerceIn(0.05f, 1f)
                                     (context as? Activity)?.window?.let { w ->
@@ -425,15 +431,15 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit, onLogout: (
                                     return@detectTapGestures
                                 }
                                 if (uiLocked) {
-                                    lockHintVisible = true // 点击仅短暂亮出解锁按钮
+                                    lockHintVisible = true // a tap only flashes the unlock button
                                     return@detectTapGestures
                                 }
                                 if (panelOpen) {
-                                    // 浮层模式：面板外的点击一律收起（面板自身区域不会传到此处）
+                                    // Overlay mode: any tap outside the panels closes them (the panels' own area never reaches this)
                                     panelOpen = false
                                     controlsVisible = false
                                 } else {
-                                    // 打开面板，停留在上次退出的层级（频道列表/节目单）
+                                    // Open the panel at the level it was last closed on (channel list / schedule)
                                     panelOpen = true
                                     controlsVisible = true
                                 }
@@ -486,7 +492,7 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit, onLogout: (
                     },
                 )
 
-                // 手势指示条（亮度/音量调节中显示）
+                // Gesture indicator (shown while adjusting brightness/volume)
                 gestureIndicator?.let { (name, pct) ->
                     Surface(
                         color = Color(0xCC101014),
@@ -503,7 +509,7 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit, onLogout: (
                                 style = MaterialTheme.typography.labelMedium,
                             )
                             Spacer(Modifier.height(8.dp))
-                            // 自绘进度条（M3 LinearProgressIndicator 轨道末端自带 stop 圆点，去掉）
+                            // In-house seek bar (the M3 LinearProgressIndicator track ends in a stop dot; dropped)
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -521,7 +527,7 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit, onLogout: (
                     }
                 }
 
-                // 拖动回看进度：中央时间指示（与音量/亮度手势指示同语言）
+                // Dragging catch-up progress: central time indicator (the same language as the volume/brightness gesture indicator)
                 if (scrubbing && catchupDurMs > 0) {
                     Surface(
                         color = Color(0xCC101014),
@@ -549,7 +555,7 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit, onLogout: (
                 }
                 }
 
-                // 缓冲中：频道名 + 加载动画，避免纯黑屏
+                // Buffering: channel name + spinner, so the screen is not plain black
                 if (buffering && playerError == null && url != null) {
                     Box(
                         Modifier.fillMaxSize().background(Color(0x66000000)),
@@ -565,7 +571,7 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit, onLogout: (
                     }
                 }
 
-                // 长按 2 倍速指示（置顶，不遮挡画面主体）
+                // Hold-for-2x indicator (at the top, clear of the picture)
                 if (speedActive) {
                     Surface(
                         color = Color(0xB3000000),
@@ -591,7 +597,7 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit, onLogout: (
                     }
                 }
 
-                // 错误态
+                // Error state
                 if (playerError != null) {
                     Surface(
                         color = Color(0xCC101014),
@@ -625,7 +631,7 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit, onLogout: (
                     }
                 }
 
-                // ---- 顶部叠加层（锁定或面板打开时隐藏：信息已在面板内，且避免与面板重叠）----
+                // ---- Top overlay (hidden while locked or with a panel open: the panel already shows the information and would overlap) ----
                 FadeOverlay(
                     visible = controlsVisible && !uiLocked && !panelOpen,
                     modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth(),
@@ -763,7 +769,7 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit, onLogout: (
                     }
                 }
 
-                // ---- 底部叠加层（锁定/设置面板打开时隐藏；回看时面板底部抬升为其让位）----
+                // ---- Bottom overlay (hidden while locked or with the settings panel open; on catch-up the panel lifts its bottom to make room) ----
                 FadeOverlay(
                     visible = controlsVisible && !uiLocked && !showSettings,
                     modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
@@ -813,15 +819,17 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit, onLogout: (
                                 }
                                 Spacer(Modifier.width(10.dp))
                             }
-                            // 锁屏：锁定后隐藏所有控制层，点击不再唤出
+                            // Screen lock: locked hides every control layer and taps no longer bring them back
                         }
                     }
                 }
             }
 
-            // ---- 左侧：频道面板（常驻组合滑出动画，保留浏览状态）----
-            // 节目单是"播放中"频道的下一级；设置面板打开时频道面板暂避滑出，关闭后滑回原位。
-            // 回看时底部控制条有进度/回到直播：面板底部抬升让出全宽（同 220ms 节奏）
+            // ---- Left: channel panel (always composed, slides in and out; keeps the browsing state) ----
+            // The schedule is the level below the "playing" channel; while the settings panel is open the
+            // channel panel slides out of the way and slides back when it closes.
+            // On catch-up the bottom control bar carries progress / back to live: the panel lifts its
+            // bottom to leave the full width (same 220ms timing)
             val slideOut by androidx.compose.animation.core.animateFloatAsState(
                 targetValue = if (panelOpen && !showSettings) 0f else 1f,
                 animationSpec = androidx.compose.animation.core.tween(220),
@@ -837,10 +845,10 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit, onLogout: (
                 modifier = Modifier
                     .align(Alignment.CenterStart)
                     .fillMaxHeight()
-                    .padding(start = 44.dp) // 内缩避开系统边缘控件
+                    .padding(start = 44.dp) // inset to clear the system's edge controls
                     .padding(bottom = panelLift)
                     .graphicsLayer {
-                        // 滑出后移到屏幕左外，点击不会再落在面板上
+                        // Once slid out it is moved beyond the screen's left edge, so taps no longer land on the panel
                         translationX = -(size.width + 100f) * slideOut
                         alpha = 1f - slideOut
                     },
@@ -850,7 +858,7 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit, onLogout: (
                     channels = channels,
                     panelOpen = panelOpen,
                     epgPrograms = epg?.programs ?: emptyList(),
-                    onPlayChannel = { /* vm.play 已切换，保持面板打开便于连续换台 */ },
+                    onPlayChannel = { /* vm.play has already switched; the panel stays open for further zapping */ },
                     onPlayCatchup = { vm.playCatchup(it); panelOpen = false; controlsVisible = true },
                     // Both panel lists are centred against the viewport as lifted for the catch-up
                     // bar, and keep that viewport while the lift is still animating in
@@ -859,7 +867,7 @@ fun PlayerScreen(vm: AppViewModel, uuid: String, onExit: () -> Unit, onLogout: (
                 )
             }
 
-            // ---- 右侧：设置面板（二级表面；遮罩点击收起，Back 同）----
+            // ---- Right: settings panel (a second-level surface; a tap on the scrim or Back collapses it) ----
             FadeOverlay(visible = showSettings, modifier = Modifier.fillMaxSize()) {
                 Box(
                     modifier = Modifier

@@ -18,9 +18,9 @@ var categoryByActionType = map[string]string{
 }
 
 // mapCategory derives the category from the upstream actionType. Upstream files
-// the satellite channels it does not feature (云南/延边/安多/兵团/康巴卫视)
+// the satellite channels it does not feature (Yunnan, Yanbian, Anduo, Bingtuan and Kangba TV)
 // under OtherSatelliteTV next to local, shopping and kids channels, so the
-// name is the only signal that returns them to 卫视. A true 4K tier still
+// name is the only signal that returns them to the Satellite category. A true 4K tier still
 // overrides this later in parseChlist.
 func mapCategory(actionType, name string) string {
 	if strings.Contains(name, "卫视") {
@@ -81,7 +81,7 @@ func parseChlist(body []byte) ([]model.Channel, error) {
 			if ur.TimeShiftAlias != "" {
 				ch.TimeShiftAlias = ur.TimeShiftAlias
 			}
-			// 真 4K 档位才归入"4K"分类；"超清"（高清）档保持频道原生分类。
+			// Only a true 4K tier goes into the "4K" category; the "ultra-clear" (HD) tier keeps the channel's own category.
 			if strings.Contains(ur.Name, "4K") {
 				ch.Category = model.CategoryUHD
 			}

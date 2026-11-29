@@ -14,7 +14,7 @@ import androidx.media3.exoplayer.ExoPlayer
 object PlayerFactory {
 
     fun create(context: Context, url: String, isLiveTs: Boolean = true): ExoPlayer {
-        // FFmpeg 扩展优先：平台缺 MP2 等 IPTV 音频解码器时用软解兜底
+        // FFmpeg extension first: software decoding as the fallback where the platform lacks decoders for MP2 and other IPTV audio
         val renderersFactory = DefaultRenderersFactory(context)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
             .setEnableDecoderFallback(true)

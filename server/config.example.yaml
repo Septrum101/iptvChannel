@@ -2,27 +2,27 @@ LogLevel: info # trace, debug, info, warn, error, fatal
 Cron: "5 */12 * * *" # same as Cron Expressions
 MaxConcurrent: 5 # not more than 16
 Address: 0.0.0.0:8888
-DataDir: data # SQLite / 快照 / 缓存目录
+DataDir: data # directory for SQLite / snapshots / cache
 
-# 上游数据源（四川电信 ysten 平台，匿名可拉取）
+# Upstream data source (Sichuan Telecom's ysten platform; can be fetched anonymously)
 Source:
   Provider: ysten
   ApiHost: "http://183.223.113.218:7070/ysten-wtv-epg/epg/wtv/"
-  AbilityString: '{"userGroupIds":["3174"]}' # 授权频道集合：4136=98台, 3174=成都105台
-  # SnapshotPath: data/chlist_snapshot.json  # 上游不可达时的兜底快照
-  EpgDaysBack: 7 # 回看节目单天数（上游上限）
-  EpgDaysAhead: 2 # 预载未来节目单天数
+  AbilityString: '{"userGroupIds":["3174"]}' # authorised channel sets: 4136 = 98 channels, 3174 = the 105 Chengdu channels
+  # SnapshotPath: data/chlist_snapshot.json  # fallback snapshot for when upstream is unreachable
+  EpgDaysBack: 7 # days of catch-up schedules (the upstream limit)
+  EpgDaysAhead: 2 # days of future schedules to preload
 
-# 视频代理（需部署在 IPTV 专网内设备上）
+# Video proxy (has to be deployed on a device inside the IPTV private network)
 Proxy:
   Enabled: true
-  ExternalAddr: "" # 对外播放地址前缀，留空按请求地址生成，如 http://192.168.1.10:8888
-  MulticastInterface: "" # 组播收流网卡名，如 eth0.45；留空用系统默认组播接口
-  HlsCacheEnabled: false # 回看分片磁盘缓存
+  ExternalAddr: "" # prefix of the playback URLs handed to clients; empty = derive from the request address, e.g. http://192.168.1.10:8888
+  MulticastInterface: "" # name of the interface that receives multicast, e.g. eth0.45; empty = the system's default multicast interface
+  HlsCacheEnabled: false # on-disk cache for catch-up segments
   HlsCacheTTL: 2h
 
-# 管理后台账号（AdminPass 留空则启动时生成随机密码并打印一次）
+# Admin console account (if AdminPass is empty, a random password is generated at start-up and printed once)
 Auth:
   AdminUser: admin
   AdminPass: ""
-  JwtSecret: "" # 留空自动生成并持久化到数据库
+  JwtSecret: "" # generated automatically and persisted to the database when left empty

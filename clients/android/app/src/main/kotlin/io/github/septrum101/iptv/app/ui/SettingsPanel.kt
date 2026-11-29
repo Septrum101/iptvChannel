@@ -74,16 +74,19 @@ import io.github.septrum101.iptv.app.AppViewModel
 import kotlinx.coroutines.launch
 
 /**
- * 手机/TV 共享的设置面板（右侧滑入，视觉 1:1 单源维护）。
+ * Settings panel shared by the phone and the TV builds (slides in from the right; one visual
+ * source for both).
  *
- * 与频道面板同一套交互语言：分组卡片 + 行式控件、TV 行焦点高亮、OK=激活整行。
- * 内容按风险分三组：
- *  - 显示：安全高频，开关即时生效；
- *  - 连接：危险低频，显式「保存并验证」杜绝敲错静默断流；TV 由配对码管理连接，只读展示；
- *  - 电视配对：一次性授权动作，仅手机端（生成方）。
+ * It speaks the same interaction language as the channel panel: grouped cards with row
+ * controls, a focus highlight on TV rows, OK = activate the whole row. The content is grouped
+ * by risk:
+ *  - Display: safe and frequent, switches take effect at once;
+ *  - Connection: risky and rare, an explicit "save and verify" so a typo cannot silently cut
+ *    the stream; on the TV the connection is managed through the pairing code and is read-only;
+ *  - TV pairing: a one-off authorisation, phone only (the side that generates the code).
  *
- * `tvMode=false`（手机）：触摸交互，连接可编辑。
- * `tvMode=true`（TV）：D-pad 交互，打开后初始焦点落第一行开关。
+ * `tvMode=false` (phone): touch, the connection is editable.
+ * `tvMode=true` (TV): D-pad, the initial focus lands on the first-row switch when opened.
  */
 @Composable
 fun SettingsPanel(
@@ -98,7 +101,7 @@ fun SettingsPanel(
     val scope = rememberCoroutineScope()
     var showLogoutConfirm by remember { mutableStateOf(false) }
 
-    // 连接状态：面板打开即静默验证当前配置（保存成功/配置变化也会触发重验）
+    // Connection state: the current settings are verified silently as soon as the panel opens (a successful save or a settings change re-verifies too)
     var connState by remember { mutableStateOf<ConnState>(ConnState.Unknown) }
     LaunchedEffect(open, settings.serverUrl, settings.token) {
         if (open) {
@@ -119,7 +122,7 @@ fun SettingsPanel(
             .width(if (tvMode) 460.dp else 400.dp)
             .fillMaxHeight()
             .graphicsLayer {
-                // 滑出后移到屏幕右外，点击/焦点不会再落在面板上（与频道面板同构）
+                // Once slid out it is moved beyond the screen's right edge, so taps and focus can no longer land on the panel (same as the channel panel)
                 translationX = (size.width + 100f) * slide
                 alpha = 1f - slide
             }
@@ -128,7 +131,7 @@ fun SettingsPanel(
             .navigationBarsPadding()
             .padding(horizontal = 18.dp, vertical = 10.dp),
     ) {
-        // 标题行
+        // Title row
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Filled.Settings, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
@@ -148,7 +151,7 @@ fun SettingsPanel(
                 .imePadding()
                 .verticalScroll(rememberScrollState()),
         ) {
-            // ---- 显示：安全高频，即时生效 ----
+            // ---- Display: safe and frequent, takes effect at once ----
             SettingsGroup("显示") {
                 SettingSwitchRow(
                     icon = Icons.Filled.Schedule,
@@ -169,16 +172,16 @@ fun SettingsPanel(
                 )
             }
 
-            // ---- 连接：危险低频 ----
+            // ---- Connection: risky and rare ----
             SettingsGroup("连接") {
                 ConnStatusRow(connState, settings.serverUrl)
                 if (!tvMode) {
-                    // 手机端：显式保存 + 连接验证（与登录页行为对齐）
+                    // Phone: explicit save + connection check (the same behaviour as the login page)
                     var serverInput by remember(settings.serverUrl) { mutableStateOf(settings.serverUrl) }
                     var tokenInput by remember(settings.token) { mutableStateOf(settings.token) }
                     var tokenVisible by remember { mutableStateOf(false) }
                     var saveState by remember { mutableStateOf<SaveState>(SaveState.Idle) }
-                    // 重新编辑即清除上次结果（✓/错误提示不再悬挂）
+                    // Editing again clears the previous result (the tick / error hint stops hanging around)
                     LaunchedEffect(serverInput, tokenInput) { saveState = SaveState.Idle }
 
                     val fieldColors = OutlinedTextFieldDefaults.colors(
@@ -262,7 +265,7 @@ fun SettingsPanel(
                         }
                     }
                 } else {
-                    // TV：连接由配对码管理，只读展示（TextField 会吃掉方向键焦点，不可编辑）
+                    // TV: the connection is managed through the pairing code and shown read-only (a TextField eats direction-key focus, so it must not be editable)
                     SettingValueRow("服务器", settings.serverUrl.ifBlank { "未配置" })
                     SettingValueRow(
                         "令牌",
@@ -278,7 +281,7 @@ fun SettingsPanel(
                 }
             }
 
-            // ---- 电视配对：一次性授权动作，仅手机端（生成方） ----
+            // ---- TV pairing: a one-off authorisation, phone only (the side that generates the code) ----
             if (!tvMode) {
                 SettingsGroup("电视配对") {
                     var tvCode by remember { mutableStateOf<String?>(null) }
@@ -345,7 +348,7 @@ fun SettingsPanel(
                                     letterSpacing = 8.sp,
                                 )
                                 Spacer(Modifier.height(8.dp))
-                                // 倒计时线性条（与音量/亮度手势指示条同款自绘）
+                                // Countdown as a linear bar (drawn in-house, the same as the volume/brightness gesture indicator)
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth(0.7f)
@@ -372,7 +375,7 @@ fun SettingsPanel(
                 }
             }
 
-            // ---- 退出登录：危险操作，二次确认 ----
+            // ---- Log out: a dangerous action, confirmed twice ----
             SettingsGroup("") {
                 SettingDangerRow(
                     label = if (tvMode) "解除配对并退出" else "退出登录",
@@ -386,7 +389,7 @@ fun SettingsPanel(
         }
     }
 
-    // 退出确认框（面板层级，不在滚动区内）
+    // Log-out confirmation (at panel level, outside the scroll area)
     if (showLogoutConfirm) {
         AlertDialog(
             onDismissRequest = { showLogoutConfirm = false },
@@ -412,7 +415,7 @@ fun SettingsPanel(
     }
 }
 
-/** 关闭按钮（TV 可聚焦，焦点高亮与面板行一致；面板收起时禁聚焦防焦点搜索误入）。 */
+/** Close button (focusable on TV with the same focus highlight as the panel rows; not focusable while the panel is collapsed, so a focus search cannot stray into it). */
 @Composable
 private fun SettingsCloseButton(onClose: () -> Unit, tvMode: Boolean, enabled: Boolean) {
     var focused by remember { mutableStateOf(false) }
@@ -432,7 +435,7 @@ private fun SettingsCloseButton(onClose: () -> Unit, tvMode: Boolean, enabled: B
     }
 }
 
-/** 分组卡片：分组标题（可空=纯卡片）+ 圆角容器（white 6% 叠色）。 */
+/** Group card: a group title (null = a plain card) inside a rounded container (white at 6% overlay). */
 @Composable
 private fun SettingsGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxWidth().padding(top = 14.dp)) {
@@ -451,7 +454,7 @@ private fun SettingsGroup(title: String, content: @Composable ColumnScope.() -> 
     }
 }
 
-/** 连接状态行：● 已连接 · host / 验证中… / 连接失败 / 未配置。 */
+/** Connection status row: a status dot with "connected" and the host, or "verifying...", "connection failed", "not configured". */
 @Composable
 private fun ConnStatusRow(state: ConnState, serverUrl: String) {
     val (dot, text, color) = when (state) {
@@ -482,7 +485,7 @@ private fun ConnStatusRow(state: ConnState, serverUrl: String) {
     }
 }
 
-/** 设置开关行：手机=整行点击；TV=整行聚焦，OK 切换（与频道面板行交互一致）。 */
+/** Settings switch row: phone = tap the whole row; TV = the whole row takes focus and OK toggles it (the same as the channel panel rows). */
 @Composable
 private fun SettingSwitchRow(
     icon: ImageVector,
@@ -493,10 +496,10 @@ private fun SettingSwitchRow(
     open: Boolean,
     initialFocus: Boolean = false,
 ) {
-    // 面板收起时不可聚焦（防 D-pad 焦点搜索误入屏外行，见 rowActivationModifier 注释）
+    // Not focusable while the panel is collapsed (keeps the D-pad focus search out of off-screen rows; see the rowActivationModifier comment)
     val rowFocus = remember { FocusRequester() }
     var focused by remember { mutableStateOf(false) }
-    // TV：面板打开边沿聚焦第一行（面板常驻组合，Unit 键只会在首次组合误触发一次）
+    // TV: focus the first row on the panel-open edge (the panel is always composed; the Unit key misfires only once, at first composition)
     LaunchedEffect(open) {
         if (tvMode && initialFocus && open) {
             kotlinx.coroutines.delay(250)
@@ -517,12 +520,12 @@ private fun SettingSwitchRow(
         Icon(icon, null, tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(16.dp))
         Spacer(Modifier.width(10.dp))
         Text(label, color = Color.White, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-        // 自绘小开关（M3 Switch 尺寸过大且可聚焦吞 Enter，两端统一自绘）
+        // Small in-house switch (the M3 Switch is oversized, focusable and swallows Enter; both builds draw their own)
         SwitchPill(checked)
     }
 }
 
-/** 只读信息行（TV 连接信息）：label … value。 */
+/** Read-only info row (the TV connection details): label ... value. */
 @Composable
 private fun SettingValueRow(label: String, value: String) {
     Row(
@@ -543,7 +546,7 @@ private fun SettingValueRow(label: String, value: String) {
     }
 }
 
-/** 危险操作行（退出登录/解除配对）：红色文字，点击由调用方弹确认。 */
+/** Danger row (log out / unpair): red text; the caller shows a confirmation on tap. */
 @Composable
 private fun SettingDangerRow(label: String, desc: String, onClick: () -> Unit, tvMode: Boolean, open: Boolean) {
     var focused by remember { mutableStateOf(false) }
@@ -566,9 +569,11 @@ private fun SettingDangerRow(label: String, desc: String, onClick: () -> Unit, t
     }
 }
 
-/** 行激活方式：手机=点击；TV=整行聚焦，OK 短按激活（KeyDown 吞掉防误触发）。
- *  enabled=面板开合：面板滑出屏幕后行必须不可聚焦——Compose 焦点搜索按布局坐标
- *  而非渲染坐标找候选，隐藏行若可聚焦会被 D-pad 方向键误入（实测踩坑）。 */
+/** How a row is activated: phone = tap; TV = the whole row takes focus and a short OK press
+ *  activates it (KeyDown is swallowed to avoid misfires). enabled follows the panel's open
+ *  state: once the panel has slid off screen its rows must not be focusable. Compose looks for
+ *  focus candidates by layout coordinates, not rendered ones, so focusable hidden rows can be
+ *  entered with the D-pad (found the hard way). */
 private fun rowActivationModifier(tvMode: Boolean, enabled: Boolean, onActivate: () -> Unit): Modifier =
     if (tvMode) {
         Modifier
@@ -586,7 +591,7 @@ private fun rowActivationModifier(tvMode: Boolean, enabled: Boolean, onActivate:
         Modifier.clickable(enabled = enabled) { onActivate() }
     }
 
-/** 自绘开关指示（纯展示，交互由行处理）。 */
+/** In-house switch indicator (display only; the row handles the interaction). */
 @Composable
 private fun SwitchPill(checked: Boolean) {
     Box(
@@ -607,7 +612,7 @@ private fun SwitchPill(checked: Boolean) {
     }
 }
 
-/** 从 URL 提取 host 展示（http://10.0.0.249:8888 → 10.0.0.249）。 */
+/** Host shown for a URL (http://10.0.0.249:8888 -> 10.0.0.249). */
 private fun hostOf(serverUrl: String): String =
     serverUrl.removePrefix("https://").removePrefix("http://").substringBefore('/').ifBlank { serverUrl }
 

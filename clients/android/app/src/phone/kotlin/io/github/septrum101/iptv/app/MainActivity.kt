@@ -38,7 +38,7 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(Unit) { vm.bootstrap() }
 
                 if (!vm.ready.value) {
-                    // 配置加载中：纯色占位，避免登录页对已配置用户闪现
+                    // Settings still loading: a plain placeholder, so paired users never see the login page flash
                     Box(
                         modifier = androidx.compose.ui.Modifier
                             .fillMaxSize()
@@ -46,7 +46,7 @@ class MainActivity : ComponentActivity() {
                     )
                 } else {
 
-                // 已配置用户直达播放器（恢复上次频道），未配置先登录。
+                // Paired users go straight to the player (resuming the last channel); unpaired ones log in first.
                 val start = if (settings.configured) "boot" else "login"
                 NavHost(navController = nav, startDestination = start) {
                     composable("login") {
@@ -55,7 +55,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     composable("boot") {
-                        // 等频道列表就绪后跳播放器：上次观看的频道，否则第一个频道
+                        // Once the channel list is ready, go to the player: the channel watched last, otherwise the first one
                         val channelsState = vm.channels.collectAsState().value
                         LaunchedEffect(channelsState) {
                             if (channelsState.isNotEmpty()) {
@@ -73,7 +73,7 @@ class MainActivity : ComponentActivity() {
                             vm = vm,
                             uuid = entry.arguments?.getString("uuid") ?: "",
                             onExit = {
-                                // 播放器即主页：返回箭头退到后台（保进程，下次秒开）
+                                // The player is the home screen: the back arrow moves the app to the background (keeps the process, so it reopens instantly)
                                 activity?.moveTaskToBack(true)
                             },
                             onLogout = {

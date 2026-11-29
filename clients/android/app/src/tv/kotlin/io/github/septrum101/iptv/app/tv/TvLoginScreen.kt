@@ -46,7 +46,10 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import io.github.septrum101.iptv.app.AppViewModel
 
-/** TV 登录页：配对码模式（遥控器数字键直输，满 6 位自动兑换），高级模式手输地址+令牌。 */
+/**
+ * TV login page: pairing-code mode (typed with the remote's digit keys, redeemed automatically
+ * once all 6 digits are in) and an advanced mode that takes the address + token by hand.
+ */
 @Composable
 fun TvLoginScreen(vm: AppViewModel, onLoggedIn: () -> Unit) {
     val initial by vm.settings
@@ -56,7 +59,8 @@ fun TvLoginScreen(vm: AppViewModel, onLoggedIn: () -> Unit) {
     var token by remember(initial.token) { mutableStateOf(initial.token) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
-    // 地址编辑态：已保存地址默认只读行（「修改」切入），无地址首次直接出输入框
+    // Address editing state: a saved address is a read-only row by default ("Edit" switches to the
+    // field); with no address the field shows straight away
     var editingServer by remember(initial.serverUrl) { mutableStateOf(initial.serverUrl.isBlank()) }
     var serverFieldFocused by remember { mutableStateOf(false) }
     val codeFocus = remember { FocusRequester() }
@@ -74,7 +78,7 @@ fun TvLoginScreen(vm: AppViewModel, onLoggedIn: () -> Unit) {
         vm.redeemLogin(server, code) { ok, msg ->
             busy = false
             if (ok) onLoggedIn() else {
-                // 失败清码待重输：配合自动提交，重试就是重新输 6 位
+                // A failure clears the code for re-entry: with auto-submit, retrying just means typing the 6 digits again
                 message = msg
                 code = ""
             }
@@ -91,7 +95,8 @@ fun TvLoginScreen(vm: AppViewModel, onLoggedIn: () -> Unit) {
         if (!busy && code.isNotEmpty()) code = code.dropLast(1)
     }
 
-    // BACK：高级模式→回配对码；地址框聚焦(IME已收)→焦点让给码位；配对码非空→删末位；否则交系统
+    // BACK: advanced mode -> back to the code; address field focused (IME already closed) ->
+    // focus goes to the digits; code not empty -> delete the last digit; otherwise the system handles it
     BackHandler(enabled = advanced || code.isNotEmpty() || serverFieldFocused) {
         when {
             advanced -> advanced = false
@@ -100,8 +105,9 @@ fun TvLoginScreen(vm: AppViewModel, onLoggedIn: () -> Unit) {
         }
     }
 
-    // 按键路由挂最外层（模式同 TvPlayerScreen）。地址输入框聚焦时放行数字/退格，
-    // 让它们进输入框；其余焦点下数字键直输配对码。
+    // Key routing hangs on the outermost node (same pattern as TvPlayerScreen). While the address
+    // field has focus, digits and Backspace are let through to it; under any other focus the digit
+    // keys type the pairing code.
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -124,7 +130,7 @@ fun TvLoginScreen(vm: AppViewModel, onLoggedIn: () -> Unit) {
             Spacer(Modifier.height(16.dp))
 
             if (!advanced) {
-                // ---- 配对码模式：6 格码位（焦点锚点，数字键/键盘共用）----
+                // ---- Pairing-code mode: 6 digit slots (the focus anchor; shared by digit keys and keyboard) ----
                 Box(
                     modifier = Modifier
                         .focusRequester(codeFocus)
@@ -144,7 +150,7 @@ fun TvLoginScreen(vm: AppViewModel, onLoggedIn: () -> Unit) {
                 )
                 Spacer(Modifier.height(14.dp))
 
-                // ---- 服务器地址：只读行 + 修改入口（免 D-pad 重输 URL）----
+                // ---- Server address: read-only row + an edit entry (saves retyping the URL on a D-pad) ----
                 if (editingServer) {
                     OutlinedTextField(
                         value = server,
@@ -157,8 +163,9 @@ fun TvLoginScreen(vm: AppViewModel, onLoggedIn: () -> Unit) {
                             .fillMaxWidth()
                             .focusRequester(serverFocus)
                             .onFocusChanged { serverFieldFocused = it.isFocused }
-                            // 单行 TextField 吞掉上下方向键（光标移动），TV 端焦点会困死在框内：
-                            // 方向键一律当"输完了"，焦点让给码位区
+                            // A single-line TextField swallows the up/down direction keys (cursor movement) and TV focus
+                            // would be trapped inside it: any direction key counts as "done typing" and focus goes to the
+                            // digit area
                             .onPreviewKeyEvent { e ->
                                 if (e.type == KeyEventType.KeyUp &&
                                     (e.key == Key.DirectionDown || e.key == Key.DirectionUp)
@@ -178,7 +185,7 @@ fun TvLoginScreen(vm: AppViewModel, onLoggedIn: () -> Unit) {
                 }
                 Spacer(Modifier.height(16.dp))
 
-                // ---- 紧凑屏幕键盘（无数字键遥控器兜底；点击与物理键同路径）----
+                // ---- Compact on-screen keyboard (a fallback for remotes without digit keys; taps take the same path as physical keys) ----
                 val keys = listOf(
                     listOf("1", "2", "3"),
                     listOf("4", "5", "6"),
@@ -210,7 +217,7 @@ fun TvLoginScreen(vm: AppViewModel, onLoggedIn: () -> Unit) {
                     }
                 }
             } else {
-                // ---- 高级模式：地址 + 完整令牌 ----
+                // ---- Advanced mode: address + full token ----
                 val tokenFocus = remember { FocusRequester() }
                 val connectFocus = remember { FocusRequester() }
                 OutlinedTextField(
@@ -286,8 +293,9 @@ fun TvLoginScreen(vm: AppViewModel, onLoggedIn: () -> Unit) {
             }
 
             Spacer(Modifier.height(10.dp))
-            // 固定高度状态槽：busy/错误信息共用，不出现时也占位——
-            // 消息出现前后布局零位移，底部按钮不会被顶出屏（真 TV 高度预算 ~540dp）
+            // Fixed-height status slot: shared by busy / error messages and reserved even when empty, so
+            // the layout does not move when a message appears and the bottom buttons are not pushed off
+            // screen (a real TV has about 540dp of height to spend)
             Box(Modifier.height(22.dp), contentAlignment = Alignment.Center) {
                 when {
                     busy && !advanced -> Row(verticalAlignment = Alignment.CenterVertically) {
@@ -305,7 +313,8 @@ fun TvLoginScreen(vm: AppViewModel, onLoggedIn: () -> Unit) {
             }
 
             Spacer(Modifier.height(8.dp))
-            // 高度预算紧：切换按钮压到 32dp（默认 40dp 会挤占状态槽余量）
+            // Height is tight: the toggle button is squeezed to 32dp (the default 40dp would eat into the
+            // status slot's margin)
             OutlinedButton(
                 onClick = { advanced = !advanced; message = null },
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
@@ -316,13 +325,16 @@ fun TvLoginScreen(vm: AppViewModel, onLoggedIn: () -> Unit) {
         }
     }
 
-    // 初始焦点：已有地址→码位（直接开输）；无地址→地址输入框
+    // Initial focus: with an address, the digit slots (typing can start at once); without one, the address field
     LaunchedEffect(Unit) {
         if (editingServer) serverFocus.requestFocus() else codeFocus.requestFocus()
     }
 }
 
-/** 单个码位：已输数字描主题色边框，当前待输位显示游标条，布局固定无跳变。 */
+/**
+ * One digit slot: an entered digit gets a primary-coloured outline and the slot awaiting input
+ * shows a cursor bar; the layout is fixed and never jumps.
+ */
 @Composable
 private fun CodeDigitBox(digit: Char?, current: Boolean) {
     val borderColor = when {
@@ -343,7 +355,7 @@ private fun CodeDigitBox(digit: Char?, current: Boolean) {
                 color = MaterialTheme.colorScheme.primary,
             )
         } else if (current) {
-            // 当前输入位游标
+            // Cursor of the slot being typed
             Box(
                 modifier = Modifier
                     .width(3.dp)

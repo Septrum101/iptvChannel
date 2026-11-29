@@ -74,7 +74,7 @@ func TestLiveChannelSwitchStorm(t *testing.T) {
 	var obsBytes atomic.Int64
 	obsDone := make(chan error, 1)
 	ctx, cancelObserver := context.WithCancel(context.Background())
-	defer cancelObserver() // 收尾解除观察者阻塞，避免 httptest.Server.Close 悬挂
+	defer cancelObserver() // unblocks the observer during cleanup so httptest.Server.Close does not hang
 	go func() {
 		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/rtp/"+grpA, nil)
 		resp, err := http.DefaultClient.Do(req)
@@ -91,7 +91,7 @@ func TestLiveChannelSwitchStorm(t *testing.T) {
 			}
 			if err != nil {
 				if ctx.Err() != nil {
-					return // 测试主动取消
+					return // the test was cancelled on purpose
 				}
 				obsDone <- fmt.Errorf("observer stream cut after %d bytes: %w", obsBytes.Load(), err)
 				return

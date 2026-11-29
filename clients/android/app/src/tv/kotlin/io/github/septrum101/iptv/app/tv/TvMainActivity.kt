@@ -18,10 +18,11 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.septrum101.iptv.app.AppViewModel
 
 /**
- * TV 入口（LEANBACK_LAUNCHER）。与手机端共 用 AppViewModel/:core 与同一套播放器 UI，
- * 仅交互层不同（D-pad，见 TvPlayerScreen）。
- * 已配对的电视冷启动直进播放器并恢复上次频道（与手机端 boot 流程一致）；
- * 选台全靠频道面板，无独立频道墙（与手机端"播放器即主页"的定案一致）。
+ * TV entry point (LEANBACK_LAUNCHER). It shares AppViewModel/:core and the player UI with the
+ * phone build; only the interaction layer differs (D-pad, see TvPlayerScreen).
+ * A paired TV goes straight to the player on a cold start and resumes the last channel (the
+ * same boot flow as the phone); channels are picked through the channel panel alone, there is
+ * no separate channel wall (in line with the phone's "the player is the home screen").
  */
 class TvMainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -37,13 +38,13 @@ class TvMainActivity : ComponentActivity() {
                     Box(modifier = Modifier.fillMaxSize().background(Color(0xFF000000)))
                 } else {
                     var inPlayer by remember {
-                        mutableStateOf(settings.configured) // 未配置先进登录页，配对成功即进播放器
+                        mutableStateOf(settings.configured) // unpaired goes to the login page first and on to the player once paired
                     }
                     when {
                         !inPlayer ->
                             TvLoginScreen(vm) { inPlayer = true }
                         else -> {
-                            // 冷启动：等频道列表就绪后恢复上次频道（否则第一个），直进播放器
+                            // Cold start: once the channel list is ready, resume the last channel (or the first one) and go straight to the player
                             val channelsState by vm.channels.collectAsState()
                             LaunchedEffect(channelsState) {
                                 if (channelsState.isNotEmpty() && vm.currentChannel.value == null) {

@@ -30,8 +30,9 @@ android {
         release {
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // 模拟器联调用：debug 包强制 CheckJNI，在 API30 模拟器上会因 media3
-            // 高频 JNI 数组拷贝死锁/SEGV；release 包无此问题，签名沿用 debug 便于安装。
+            // For debugging on emulators: debug builds force CheckJNI, which deadlocks or SEGVs on an
+            // API 30 emulator under media3's high-rate JNI array copies. Release builds are fine and are
+            // signed with the debug key so they install as easily.
             signingConfig = signingConfigs.getByName("debug")
         }
     }

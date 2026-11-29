@@ -40,14 +40,14 @@ data class Program(
 @Serializable
 data class EpgResp(val date: String, val programs: List<Program> = emptyList())
 
-/** POST /api/v2/tvcode 响应：电视配对码 */
+/** POST /api/v2/tvcode response: the TV pairing code */
 @Serializable
 data class TvCodeResp(val code: String, val name: String = "", val expiresInSeconds: Int = 600)
 
 @Serializable
 data class RedeemReq(val code: String)
 
-/** POST /api/v2/pairing/redeem 响应 */
+/** POST /api/v2/pairing/redeem response */
 @Serializable
 data class RedeemResp(val token: String, val serverUrl: String)
 
