@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -125,6 +126,7 @@ func (h *HLS) ServePlaylist(w http.ResponseWriter, r *http.Request, key, channel
 	token := r.URL.Query().Get("token")
 
 	rewritten := h.rewritePlaylist(string(body), base, token)
+	rewritten = completeAiredLookback(rewritten, upstream)
 
 	w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
 	w.Header().Set("Cache-Control", "no-store")
@@ -325,6 +327,36 @@ func (h *HLS) rewriteURI(uri string, base *url.URL, token string, isPlaylist boo
 }
 
 // ---- helpers -----------------------------------------------------------
+
+// lookbackRangeRe matches the aired range embedded in ysten lookback URLs:
+// …/lookback/<channel>/<yyyyMMddHHmmss>/<yyyyMMddHHmmss>/… (CST, UTC+8).
+var lookbackRangeRe = regexp.MustCompile(`/lookback/[^/]+/(\d{14})/(\d{14})/`)
+
+// completeAiredLookback appends #EXT-X-ENDLIST to fully-aired catchup windows
+// whose upstream playlist never carries the tag. Once the embedded end time has
+// passed no new segment can appear, so the frozen sliding window is in effect a
+// complete VOD — but without ENDLIST players treat it as a live window and
+// cannot resolve a duration (client progress bar / time labels break).
+func completeAiredLookback(body, upstream string) string {
+	if strings.Contains(body, "#EXT-X-ENDLIST") {
+		return body
+	}
+	m := lookbackRangeRe.FindStringSubmatch(upstream)
+	if m == nil {
+		return body
+	}
+	cst := time.FixedZone("CST", 8*3600)
+	end, err := time.ParseInLocation("20060102150405", m[2], cst)
+	if err != nil {
+		return body
+	}
+	// 60s grace: the nominal end is the last segment's boundary and upstream
+	// slicing can land a few seconds late.
+	if time.Now().In(cst).Before(end.Add(60 * time.Second)) {
+		return body
+	}
+	return strings.TrimRight(body, "\n") + "\n#EXT-X-ENDLIST"
+}
 
 func (h *HLS) fetch(rawurl string, r *http.Request) (body []byte, finalURL string, err error) {
 	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, rawurl, nil)
